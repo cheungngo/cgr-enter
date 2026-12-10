@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cgr-enter"
+version = "2.0.0"
+description = "Operator-bounded, typestate-quarantined multi-omic bioinformatics engines (M1-M8) for CGR-v2 and the Enter Calculus Companion"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Ngo Cheung" }]
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "shapely>=2.0",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11"]
+
+[project.scripts]
+cgr-enter = "cgr_enter.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cgr_enter*"]

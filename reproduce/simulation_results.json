@@ -1,0 +1,67 @@
+{
+  "m1_spatial": {
+    "huber_cluster_ci95_coverage": 0.9083,
+    "huber_voronoi_rmse": 0.05,
+    "kish_efficiency": 0.9935,
+    "n_reps": 120,
+    "n_spots": 144,
+    "ols_rmse": 0.2016,
+    "voronoi_cv": 0.0809
+  },
+  "m2_meta": {
+    "acat_extreme_tails": {
+      "1e-10": 3.000001538031971e-10,
+      "1e-20": 3e-20,
+      "1e-50": 3.0000000000000004e-50
+    },
+    "stouffer_calibration": [
+      {
+        "naive_type1": 0.046,
+        "op_bound": 0.1776,
+        "rho": 0.0,
+        "sigma_hat_type1": 0.047,
+        "weyl_upper_type1": 0.028
+      },
+      {
+        "naive_type1": 0.349,
+        "op_bound": 0.201,
+        "rho": 0.5,
+        "sigma_hat_type1": 0.038,
+        "weyl_upper_type1": 0.036
+      },
+      {
+        "naive_type1": 0.474,
+        "op_bound": 0.0564,
+        "rho": 0.9,
+        "sigma_hat_type1": 0.038,
+        "weyl_upper_type1": 0.038
+      }
+    ]
+  },
+  "m4_shared_prior": {
+    "k": 10,
+    "n_genes": 100,
+    "null_mean_jaccard": 0.1925,
+    "null_sd_jaccard": 0.0895,
+    "observed_jaccard": 0.45,
+    "p_beyond_shared_prior": 0.005
+  },
+  "m5_bb2014": {
+    "bb2014_avg_fdp": 0.0231,
+    "bb2014_power": 0.736,
+    "flat_bh_avg_fdp": 0.0466,
+    "flat_bh_power": 0.7342,
+    "m_per_block": 20,
+    "n_blocks": 50,
+    "n_reps": 200
+  },
+  "runtimes": {
+    "M1_huber_voronoi_400spots_ms": 43.9,
+    "M1_l1000_120genes_1000perm_ms": 0.51,
+    "M2_community_rewire_60nodes_200draws_ms": 1253.4,
+    "M2_stouffer_weyl_8x500_ms": 20.89,
+    "M3_typed_pool_10effects_ms": 0.64,
+    "M5_bb2014_50x25_ms": 1.04,
+    "M7_rvw_200genes_ms": 2.59
+  }
+}

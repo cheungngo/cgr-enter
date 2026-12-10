@@ -1,0 +1,73 @@
+# Explicit CGR-v2 Google Drive Cache Registry (verified against 00_Studies & Z_NETWORK on 2026-12-10)
+# Zero Drive FUSE rglob/os.walk; every entry is addressed by explicit relative path.
+study_id: CGR_v2_Master_Upgrade
+version: v2.0.0
+drive_root_reference: /content/drive/MyDrive/Dr Uccello/00_Studies
+
+caches:
+  STRING_v12_human_400:
+    rel_path: Z_NETWORK/STRING_v12/string_v12_human_400.parquet
+    expected_external: false
+    genome_build: null
+    verified_drive_bytes: 3186939
+    provenance: "STRING v12.0 human protein links (>=400); verified in Z_NETWORK/STRING_v12"
+
+  097_SCZ_epi_folder:
+    rel_path: 097_SCZ_epi
+    expected_external: false
+    genome_build: GRCh37
+    provenance: "Study 097 SCZ epigenetics & 6-region OCD/anxiety S-PrediXcan"
+
+  106_scz_epi_folder:
+    rel_path: 106_scz_epi
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 106 multi-omics SCZ trajectory & 5-state LINCS L1000 (verified folder name on Drive)"
+
+  105_spatial_folder:
+    rel_path: 105_spatial
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 105A spatial heritability, Visium & MERFISH"
+
+  104_maca_folder:
+    rel_path: 104_maca
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 104A MACA fatigue/avolition Bryois SMR & Adams TWAS"
+
+  102_synapse_folder:
+    rel_path: 102_synapse
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 102 CGR synapse ledger TWAS, STRING & MR"
+
+  107_Valproate_Luteal_Withdrawal_folder:
+    rel_path: 107_Valproate_Luteal_Withdrawal
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 107A luteal withdrawal anti-ghost SuSiE & 3-trait HyPrColoc"
+
+  082_Depression_symptoms_folder:
+    rel_path: 082_Depression_symptoms
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 082 multi-omics depression symptoms"
+
+  080_GHS_CVS_folder:
+    rel_path: 080_GHS_CVS
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 080JvF antipsychotic metabolic risk & 5-ancestry HDL TWAS"
+
+  074_SCZ_Atherosclerosis_folder:
+    rel_path: 074_SCZ_Atherosclerosis
+    expected_external: false
+    genome_build: GRCh38
+    provenance: "Study 074D schizophrenia-atherosclerosis 6p21 conditional coloc"
+
+  096AvAxA_finngen_tic_replication:
+    rel_path: 096_Tic_Polycomb/finngen_R12_F5_TIC.gz
+    expected_external: true
+    genome_build: GRCh38
+    provenance: "External FinnGen R12 F5_TIC replication slot (held as PENDING_EXTERNAL until on disk)"
