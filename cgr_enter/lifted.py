@@ -1,29 +1,17 @@
-"""
-M6: Orthogonal Evidentiary Product Lattice & Reason-Preserving Lifted Algebra (R_bot).
+"""M6: Reason-preserving LiftedValue algebra, orthogonal evidentiary lattice, and fail-closed H1->H2 gate."""
 
-Implements:
-- Dual-Ledger-DM-Capacity-A v8 (observed-signature vs mechanistic-claim separation)
-- Dual-Ledger-Selector-Quarantine-A v2 & En09-B v7 (bot_MISS != 0.0)
-- Oai290-A (typed recovery certificate)
-
-Standing Lock: BAR_INCREMENT = 0.
-"""
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple, Union
 
-import numpy as np
-
-from .rubric import DocumentaryRubric, non_transfer_token
+from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
 
 BAR_INCREMENT: int = 0
 STANDING_LOCK_NOTE: str = (
-    "BAR_INCREMENT = 0: Statistical calibration, outlier resistance, and typestate "
-    "auditability never promote observational H1 associations into H2 causal "
-    "colocalization or H3 clinical efficacy."
+    "BAR_INCREMENT=0: Association != Colocalization != Clinical Efficacy."
 )
 
 
@@ -38,6 +26,9 @@ class MissingReason(str, Enum):
     QC_FAIL = "QC_FAIL"
     INVALID_INPUT = "INVALID_INPUT"
     LOW_COVERAGE = "LOW_COVERAGE"
+    NOT_COMPUTED = "NOT_COMPUTED"
+    PSEUDOREPLICATION = "PSEUDOREPLICATION"
+    DIVISION_BY_ZERO = "DIVISION_BY_ZERO"
 
 
 class GeneticTier(str, Enum):
@@ -54,124 +45,164 @@ class PromotionStatus(str, Enum):
 
 @dataclass(frozen=True)
 class ClinicalEvidenceRecord:
-    """Orthogonal H3 axis: clinical trials, NMA, FAERS, and PK/safety records."""
-    source_type: str  # e.g., "NMA", "FAERS", "PK_SAFETY"
+    """Orthogonal clinical evidence record; bar_increment is locked to 0."""
+
+    source_type: str
     summary: str
     provenance_ref: str
-    bar_increment: int = BAR_INCREMENT
+    bar_increment: int = 0
+
+    def __post_init__(self) -> None:
+        if self.bar_increment != 0:
+            raise ValueError(
+                f"Standing lock violation: ClinicalEvidenceRecord.bar_increment must be 0, got {self.bar_increment}"
+            )
 
 
 @dataclass(frozen=True)
 class EvidentiaryStatus:
-    """Product lattice: (GeneticTier x Optional[ClinicalEvidenceRecord])."""
+    """Product-lattice status separating GeneticTier from ClinicalEvidenceRecord."""
+
     genetic_tier: GeneticTier
     promotion_status: PromotionStatus
     quarantine_reasons: Tuple[str, ...] = ()
     clinical_evidence: Optional[ClinicalEvidenceRecord] = None
     rubric: Optional[DocumentaryRubric] = None
-    bar_increment: int = BAR_INCREMENT
+    bar_increment: int = 0
+
+    def __post_init__(self) -> None:
+        if self.bar_increment != 0:
+            raise ValueError(
+                f"Standing lock violation: EvidentiaryStatus.bar_increment must be 0, got {self.bar_increment}"
+            )
 
 
 @dataclass(frozen=True)
 class LiftedValue:
+    """Reason-preserving lifted real number (R U {bot_MISS}).
+
+    - Arithmetic propagates missingness and unions MissingReason sets.
+    - Ordering (<, <=, >, >=) involving a missing value raises TypeError.
+    - Truthiness (__bool__) always raises TypeError to forbid silent `if val:` on bot_MISS.
+    - Equality against a missing value returns False (missing != missing numerically);
+      observed LiftedValue compares numerically against another observed LiftedValue or finite float/int.
     """
-    Value in the lifted real domain R_bot with reason-preserving sentinel sets.
-    - bot absorbs +, -, *, / and preserves the union of all MissingReasons.
-    - Ordering comparisons (<, <=, >, >=) involving bot raise TypeError so
-      missing data can never silently evaluate as numeric evidence.
-    """
+
     value: Optional[float]
     reasons: FrozenSet[MissingReason] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
         if self.value is not None:
-            v = float(self.value)
-            if not math.isfinite(v):
-                object.__setattr__(self, "value", None)
-                object.__setattr__(
-                    self, "reasons", self.reasons | frozenset({MissingReason.INVALID_INPUT})
-                )
-            else:
-                object.__setattr__(self, "value", v)
-        elif not self.reasons:
-            object.__setattr__(self, "reasons", frozenset({MissingReason.MISSING_INSTRUMENT}))
+            if not isinstance(self.value, (int, float)) or isinstance(self.value, bool):
+                raise TypeError(f"LiftedValue.value must be numeric or None, got {type(self.value)}")
+            if not math.isfinite(float(self.value)):
+                raise ValueError(f"LiftedValue.value must be finite, got {self.value}")
+
+    @classmethod
+    def observed(cls, val: float) -> "LiftedValue":
+        v = float(val)
+        if not math.isfinite(v):
+            return cls.missing(MissingReason.INVALID_INPUT)
+        return cls(value=v, reasons=frozenset())
+
+    @classmethod
+    def missing(cls, *reasons: MissingReason) -> "LiftedValue":
+        r = frozenset(reasons) if reasons else frozenset({MissingReason.MISSING_INSTRUMENT})
+        return cls(value=None, reasons=r)
+
+    @classmethod
+    def coerce(cls, x: Any, default_reason: MissingReason = MissingReason.MISSING_INSTRUMENT) -> "LiftedValue":
+        if isinstance(x, LiftedValue):
+            return x
+        if x is None or isinstance(x, bool):
+            return cls.missing(default_reason)
+        try:
+            v = float(x)
+        except (TypeError, ValueError):
+            return cls.missing(MissingReason.INVALID_INPUT)
+        if not math.isfinite(v):
+            return cls.missing(MissingReason.INVALID_INPUT)
+        return cls.observed(v)
 
     @property
     def is_missing(self) -> bool:
         return self.value is None
 
-    @classmethod
-    def observed(cls, x: float) -> "LiftedValue":
-        return cls(value=float(x))
+    def same_missing_reasons(self, other: "LiftedValue") -> bool:
+        return self.is_missing and other.is_missing and self.reasons == other.reasons
 
-    @classmethod
-    def missing(cls, *reasons: MissingReason) -> "LiftedValue":
-        rs = frozenset(reasons) if reasons else frozenset({MissingReason.MISSING_INSTRUMENT})
-        return cls(value=None, reasons=rs)
+    def __bool__(self) -> bool:
+        raise TypeError(
+            "Truthiness check forbidden on LiftedValue; inspect `.is_missing` or `.value` explicitly."
+        )
 
-    @classmethod
-    def coerce(cls, x: Any) -> "LiftedValue":
-        if isinstance(x, LiftedValue):
-            return x
-        if isinstance(x, MissingReason):
-            return cls.missing(x)
-        if x is None:
-            return cls.missing(MissingReason.MISSING_INSTRUMENT)
-        v = float(x)
-        if not math.isfinite(v):
-            return cls.missing(MissingReason.INVALID_INPUT)
-        return cls.observed(v)
+    def __float__(self) -> float:
+        if self.value is None:
+            raise TypeError(f"Cannot convert missing LiftedValue ({sorted(r.value for r in self.reasons)}) to float.")
+        return float(self.value)
 
-    def _combine(self, other: Any, op: str) -> "LiftedValue":
-        rhs = LiftedValue.coerce(other)
+    def __eq__(self, other: object) -> bool:
+        if self.value is None:
+            return False
+        if isinstance(other, LiftedValue):
+            if other.value is None:
+                return False
+            return float(self.value) == float(other.value)
+        if isinstance(other, (int, float)) and not isinstance(other, bool):
+            return math.isfinite(float(other)) and float(self.value) == float(other)
+        return NotImplemented
+
+    def _combine(self, other: Any, op: Any) -> "LiftedValue":
+        rhs = self.coerce(other)
         if self.is_missing or rhs.is_missing:
             return LiftedValue(value=None, reasons=self.reasons | rhs.reasons)
         assert self.value is not None and rhs.value is not None
-        if op == "+":
-            return LiftedValue.observed(self.value + rhs.value)
-        if op == "-":
-            return LiftedValue.observed(self.value - rhs.value)
-        if op == "*":
-            return LiftedValue.observed(self.value * rhs.value)
-        if op == "/":
-            if abs(rhs.value) <= 1e-15:
-                return LiftedValue.missing(MissingReason.INVALID_INPUT)
-            return LiftedValue.observed(self.value / rhs.value)
-        raise ValueError(f"Unsupported op {op}")
+        res = op(self.value, rhs.value)
+        if not math.isfinite(res):
+            return LiftedValue.missing(MissingReason.INVALID_INPUT)
+        return LiftedValue.observed(res)
 
     def __add__(self, other: Any) -> "LiftedValue":
-        return self._combine(other, "+")
+        return self._combine(other, lambda a, b: a + b)
 
     def __radd__(self, other: Any) -> "LiftedValue":
-        return LiftedValue.coerce(other)._combine(self, "+")
+        return self.coerce(other).__add__(self)
 
     def __sub__(self, other: Any) -> "LiftedValue":
-        return self._combine(other, "-")
+        return self._combine(other, lambda a, b: a - b)
 
     def __rsub__(self, other: Any) -> "LiftedValue":
-        return LiftedValue.coerce(other)._combine(self, "-")
+        return self.coerce(other).__sub__(self)
 
     def __mul__(self, other: Any) -> "LiftedValue":
-        return self._combine(other, "*")
+        return self._combine(other, lambda a, b: a * b)
 
     def __rmul__(self, other: Any) -> "LiftedValue":
-        return LiftedValue.coerce(other)._combine(self, "*")
+        return self.coerce(other).__mul__(self)
 
     def __truediv__(self, other: Any) -> "LiftedValue":
-        return self._combine(other, "/")
+        rhs = self.coerce(other)
+        if self.is_missing or rhs.is_missing:
+            return LiftedValue(value=None, reasons=self.reasons | rhs.reasons)
+        assert self.value is not None and rhs.value is not None
+        if rhs.value == 0.0:
+            return LiftedValue.missing(MissingReason.DIVISION_BY_ZERO)
+        res = self.value / rhs.value
+        if not math.isfinite(res):
+            return LiftedValue.missing(MissingReason.DIVISION_BY_ZERO)
+        return LiftedValue.observed(res)
 
     def __rtruediv__(self, other: Any) -> "LiftedValue":
-        return LiftedValue.coerce(other)._combine(self, "/")
+        return self.coerce(other).__truediv__(self)
 
     def _check_cmp(self, other: Any) -> Tuple[float, float]:
-        rhs = LiftedValue.coerce(other)
+        rhs = self.coerce(other)
         if self.is_missing or rhs.is_missing:
             raise TypeError(
-                f"Ordering comparison forbidden on missing LiftedValue: "
-                f"lhs={self.reasons}, rhs={rhs.reasons}"
+                f"Ordering comparison forbidden on missing LiftedValue: lhs={self.reasons}, rhs={rhs.reasons}"
             )
         assert self.value is not None and rhs.value is not None
-        return self.value, rhs.value
+        return float(self.value), float(rhs.value)
 
     def __lt__(self, other: Any) -> bool:
         a, b = self._check_cmp(other)
@@ -191,8 +222,8 @@ class LiftedValue:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            "status": "MISSING" if self.is_missing else "OBSERVED",
             "value": self.value,
+            "is_missing": self.is_missing,
             "reasons": sorted(r.value for r in self.reasons),
         }
 
@@ -200,65 +231,51 @@ class LiftedValue:
 @dataclass(frozen=True)
 class LiftedMeanResult:
     mean: LiftedValue
-    coverage: float
+    coverage: LiftedValue
     n_obs: int
     n_total: int
     omission_counts: Dict[str, int]
     min_coverage: float
 
 
-def lifted_mean(
-    values: Sequence[Any],
-    min_coverage: float = 0.0,
-) -> LiftedMeanResult:
-    """
-    Support-conditioned marginal mean on R_bot.
-    Never casts missing entries to 0.0; abstains with LOW_COVERAGE if coverage < min_coverage.
-    """
+def lifted_mean(values: Sequence[Any], min_coverage: float = 0.0) -> LiftedMeanResult:
+    """Compute a coverage-gated mean over LiftedValue/float inputs without zero-imputation."""
     n_total = len(values)
     if n_total == 0:
         return LiftedMeanResult(
             mean=LiftedValue.missing(MissingReason.MISSING_INSTRUMENT),
-            coverage=0.0,
+            coverage=LiftedValue.missing(MissingReason.MISSING_INSTRUMENT),
             n_obs=0,
             n_total=0,
             omission_counts={},
             min_coverage=min_coverage,
         )
-    obs: List[float] = []
+    obs = []
     omissions: Dict[str, int] = {}
-    for raw in values:
-        lv = LiftedValue.coerce(raw)
+    for x in values:
+        lv = LiftedValue.coerce(x)
         if lv.is_missing:
             for r in lv.reasons:
                 omissions[r.value] = omissions.get(r.value, 0) + 1
         else:
             assert lv.value is not None
             obs.append(lv.value)
-
     n_obs = len(obs)
     cov = n_obs / n_total
-    if n_obs == 0:
+    cov_lv = LiftedValue.observed(cov)
+    if n_obs == 0 or cov < min_coverage:
+        reason = MissingReason.LOW_COVERAGE if n_obs > 0 else MissingReason.MISSING_INSTRUMENT
         return LiftedMeanResult(
-            mean=LiftedValue.missing(MissingReason.MISSING_INSTRUMENT),
-            coverage=0.0,
-            n_obs=0,
-            n_total=n_total,
-            omission_counts=omissions,
-            min_coverage=min_coverage,
-        )
-    if cov < min_coverage:
-        return LiftedMeanResult(
-            mean=LiftedValue.missing(MissingReason.LOW_COVERAGE),
-            coverage=cov,
+            mean=LiftedValue.missing(reason),
+            coverage=cov_lv,
             n_obs=n_obs,
             n_total=n_total,
             omission_counts=omissions,
             min_coverage=min_coverage,
         )
     return LiftedMeanResult(
-        mean=LiftedValue.observed(float(np.mean(obs))),
-        coverage=cov,
+        mean=LiftedValue.observed(sum(obs) / n_obs),
+        coverage=cov_lv,
         n_obs=n_obs,
         n_total=n_total,
         omission_counts=omissions,
@@ -266,115 +283,151 @@ def lifted_mean(
     )
 
 
+def _is_raw_nonfinite(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and not math.isfinite(float(x))
+
+
 def check_h1_to_h2_promotion(
     f_stat: Any,
     p_heidi: Any,
     pp_h4: Any,
-    cone_compatible: bool,
+    cone_compatible: Union[bool, LiftedValue, None],
     p_smr_fdr: Any = None,
     replicated: Optional[bool] = None,
     require_replication: bool = False,
+    gene: Optional[str] = None,
+    replication_policy: Optional[Mapping[str, Any]] = None,
     f_min: float = 10.0,
     heidi_min: float = 0.05,
     pph4_min: float = 0.80,
     smr_fdr_max: float = 0.05,
     clinical_evidence: Optional[ClinicalEvidenceRecord] = None,
 ) -> EvidentiaryStatus:
-    """
-    Fail-closed H1 -> H2_CRITERIA_MET gate (BAR_INCREMENT = 0).
-    - Rejects non-finite numbers and out-of-bounds probabilities (p_HEIDI, PP.H4, p_SMR_FDR not in [0, 1]).
-    - Separates INVALID_INPUT, UNDETERMINED (missing inputs), FAILED (below threshold), and PASSED.
-    - Requires SMR significance (p_smr_fdr <= smr_fdr_max) and optional external replication.
-    - Never promotes H1/H2 to H3 clinical efficacy; H3 sits on an orthogonal field.
-    """
-    invalid: List[str] = []
-    missing: List[str] = []
-    failed: List[str] = []
+    """Fail-closed H1->H2 colocalization promotion gate.
 
-    def _validate_prob(name: str, raw: Any) -> Optional[float]:
-        lv = LiftedValue.coerce(raw)
-        if lv.is_missing:
-            if MissingReason.INVALID_INPUT in lv.reasons:
-                invalid.append(f"{name}=NON_FINITE")
-            else:
-                missing.append(f"{name}=MISSING")
-            return None
-        assert lv.value is not None
-        if not (0.0 <= lv.value <= 1.0):
-            invalid.append(f"{name}={lv.value}_OUT_OF_UNIT_INTERVAL")
-            return None
-        return lv.value
+    - Rejects non-finite or out-of-range numeric inputs as INVALID_INPUT (always attaches rubric).
+    - Accepts tri-state `cone_compatible` (bool, LiftedValue, or None -> UNDETERMINED).
+    - Automatically enforces per-gene replication requirements from `replication_policy`.
+    - Orthogonal `clinical_evidence` never alters GeneticTier or BAR_INCREMENT (locked at 0).
+    """
+    invalid_reasons = []
+    for label, raw in (("f_stat", f_stat), ("p_heidi", p_heidi), ("pp_h4", pp_h4), ("p_smr_fdr", p_smr_fdr)):
+        if _is_raw_nonfinite(raw):
+            invalid_reasons.append(f"{label}_nonfinite")
 
     f_lv = LiftedValue.coerce(f_stat)
-    f_val: Optional[float] = None
-    if f_lv.is_missing:
-        if MissingReason.INVALID_INPUT in f_lv.reasons:
-            invalid.append("F_stat=NON_FINITE")
-        else:
-            missing.append("F_stat=MISSING")
-    else:
-        assert f_lv.value is not None
-        if f_lv.value < 0.0:
-            invalid.append(f"F_stat={f_lv.value}_NEGATIVE")
-        else:
-            f_val = f_lv.value
+    h_lv = LiftedValue.coerce(p_heidi)
+    p4_lv = LiftedValue.coerce(pp_h4)
+    fdr_lv = LiftedValue.coerce(p_smr_fdr)
 
-    heidi_val = _validate_prob("p_HEIDI", p_heidi)
-    pph4_val = _validate_prob("PP.H4", pp_h4)
-    smr_val = _validate_prob("p_SMR_FDR", p_smr_fdr) if p_smr_fdr is not None else None
+    if not f_lv.is_missing and f_lv.value < 0.0:
+        invalid_reasons.append("f_stat_negative")
+    for label, lv in (("p_heidi", h_lv), ("pp_h4", p4_lv), ("p_smr_fdr", fdr_lv)):
+        if not lv.is_missing and not (0.0 <= lv.value <= 1.0):
+            invalid_reasons.append(f"{label}_out_of_bounds")
 
-    if invalid:
+    if invalid_reasons:
+        rubric = DocumentaryRubric(
+            observed_metric=f"invalid={','.join(invalid_reasons)}",
+            basis_id="M6.GATE@v3",
+            refusal_id="M6.INV@v3",
+            separation_token=non_transfer_token("M6", "INVALID_INPUT"),
+        )
         return EvidentiaryStatus(
             genetic_tier=GeneticTier.H1_ASSOCIATION,
             promotion_status=PromotionStatus.INVALID_INPUT,
-            quarantine_reasons=tuple(invalid),
+            quarantine_reasons=tuple(invalid_reasons),
             clinical_evidence=clinical_evidence,
+            rubric=rubric,
+            bar_increment=0,
         )
 
-    if not cone_compatible:
-        failed.append("CONE_DISCORDANCE")
-    if p_smr_fdr is None:
-        missing.append("p_SMR_FDR=NOT_SUPPLIED")
-    if require_replication and replicated is None:
-        missing.append("EXTERNAL_REPLICATION=PENDING_EXTERNAL")
-    elif require_replication and replicated is False:
-        failed.append("EXTERNAL_REPLICATION=FAILED")
+    # Resolve config-driven replication requirement
+    must_replicate = require_replication or (
+        gene is not None and replication_policy is not None and gene in replication_policy
+    )
 
-    if f_val is not None and f_val < f_min:
-        failed.append(f"F_stat<{f_min}")
-    if heidi_val is not None and heidi_val < heidi_min:
-        failed.append(f"p_HEIDI<{heidi_min}")
-    if pph4_val is not None and pph4_val < pph4_min:
-        failed.append(f"PP.H4<{pph4_min}")
-    if smr_val is not None and smr_val > smr_fdr_max:
-        failed.append(f"p_SMR_FDR>{smr_fdr_max}")
-
-    if failed:
-        status = PromotionStatus.FAILED
-        reasons = tuple(failed + missing)
-        tier = GeneticTier.H1_ASSOCIATION
-    elif missing:
-        status = PromotionStatus.UNDETERMINED
-        reasons = tuple(missing)
-        tier = GeneticTier.H1_ASSOCIATION
+    # Resolve tri-state cone_compatible
+    cone_state: Optional[bool]
+    if isinstance(cone_compatible, bool):
+        cone_state = cone_compatible
+    elif isinstance(cone_compatible, LiftedValue):
+        cone_state = None if cone_compatible.is_missing else bool(cone_compatible.value)
     else:
-        status = PromotionStatus.PASSED
-        reasons = ()
-        tier = GeneticTier.H2_CRITERIA_MET
+        cone_state = None
+
+    missing_reasons = []
+    if f_lv.is_missing:
+        missing_reasons.append("f_stat_missing")
+    if h_lv.is_missing:
+        missing_reasons.append("p_heidi_missing")
+    if p4_lv.is_missing:
+        missing_reasons.append("pp_h4_missing")
+    if fdr_lv.is_missing:
+        missing_reasons.append("p_smr_fdr_missing")
+    if cone_state is None:
+        missing_reasons.append("cone_compatible_unknown")
+    if must_replicate and replicated is None:
+        missing_reasons.append("replication_pending")
+
+    if missing_reasons:
+        rubric = DocumentaryRubric(
+            observed_metric=f"undetermined={','.join(missing_reasons)}",
+            basis_id="M6.GATE@v3",
+            refusal_id="M6.R1@v3",
+            separation_token=non_transfer_token("M6", "UNDETERMINED"),
+        )
+        return EvidentiaryStatus(
+            genetic_tier=GeneticTier.H1_ASSOCIATION,
+            promotion_status=PromotionStatus.UNDETERMINED,
+            quarantine_reasons=tuple(missing_reasons),
+            clinical_evidence=clinical_evidence,
+            rubric=rubric,
+            bar_increment=0,
+        )
+
+    assert f_lv.value is not None and h_lv.value is not None and p4_lv.value is not None and fdr_lv.value is not None
+    fails = []
+    if f_lv.value < f_min:
+        fails.append(f"f_stat<{f_min}")
+    if h_lv.value < heidi_min:
+        fails.append(f"p_heidi<{heidi_min}")
+    if p4_lv.value < pph4_min:
+        fails.append(f"pp_h4<{pph4_min}")
+    if fdr_lv.value > smr_fdr_max:
+        fails.append(f"p_smr_fdr>{smr_fdr_max}")
+    if not cone_state:
+        fails.append("cone_incompatible")
+    if must_replicate and not replicated:
+        fails.append("replication_failed")
+
+    if fails:
+        rubric = DocumentaryRubric(
+            observed_metric=f"failed={','.join(fails)}",
+            basis_id="M6.GATE@v3",
+            refusal_id="M6.R1@v3",
+            separation_token=non_transfer_token("M6", "H1_LOCKED"),
+        )
+        return EvidentiaryStatus(
+            genetic_tier=GeneticTier.H1_ASSOCIATION,
+            promotion_status=PromotionStatus.FAILED,
+            quarantine_reasons=tuple(fails),
+            clinical_evidence=clinical_evidence,
+            rubric=rubric,
+            bar_increment=0,
+        )
 
     rubric = DocumentaryRubric(
-        observed_metric=f"F={f_val}, p_HEIDI={heidi_val}, PP.H4={pph4_val}, p_SMR_FDR={smr_val}",
-        declared_basis="M6 Orthogonal Product Lattice Gate (Dual-Ledger-DM-Capacity-A v8; En09-B)",
-        refusal_phrase=(
-            "H2_CRITERIA_MET is a molecular colocalization screen, not proof of biological "
-            "causality or H3 clinical efficacy; HEIDI non-rejection is power-dependent."
-        ),
-        separation_edge=non_transfer_token("M6", "H1->H2 gate does not transfer to H3 clinical efficacy"),
+        observed_metric=f"F={f_lv.value:.1f},HEIDI={h_lv.value:.3f},PPH4={p4_lv.value:.3f},FDR={fdr_lv.value:.3g}",
+        basis_id="M6.GATE@v3",
+        refusal_id="M6.R1@v3",
+        separation_token=non_transfer_token("M6", "H2_GENETIC_ONLY"),
     )
     return EvidentiaryStatus(
-        genetic_tier=tier,
-        promotion_status=status,
-        quarantine_reasons=reasons,
+        genetic_tier=GeneticTier.H2_CRITERIA_MET,
+        promotion_status=PromotionStatus.PASSED,
+        quarantine_reasons=(),
         clinical_evidence=clinical_evidence,
         rubric=rubric,
+        bar_increment=0,
     )

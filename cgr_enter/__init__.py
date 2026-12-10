@@ -1,6 +1,14 @@
-"""cgr_enter v2.0.0 — Operator-Bounded, Typestate-Quarantined Multi-Omic Engines (M1-M8)."""
-from .ast_guard import ASTViolation, lint_file, lint_python_source
-from .cones import (
+"""cgr_enter v3.0.0 — Formally audited, fail-closed statistical engine (BAR_INCREMENT = 0).
+
+Top-level `__all__` exports ONLY validated methods. Unvalidated exploratory diagnostics
+reside in `cgr_enter.experimental` and emit `ExperimentalWarning`.
+"""
+
+from __future__ import annotations
+
+from cgr_enter.ast_guard import ASTViolation, lint_file, lint_python_source
+from cgr_enter.cones import (
+    ONTOLOGY_PIN,
     Compartment,
     DomainCone,
     MolecularLayer,
@@ -8,24 +16,23 @@ from .cones import (
     PoolResult,
     Stage,
     TypedEffect,
-    cascade_holonomy_audit,
     harmonise_alleles,
     pool_typed_effects,
+    sign_consistency_audit,
 )
-from .cutoffs import (
+from cgr_enter.cutoffs import (
     PLATFORM_RAW_PROBES,
     assert_legend_mapping_parity,
     check_probe_manifest,
+    collapse_epicv2_probe_id,
     compute_rvw_sensitivity,
+    finite_depth_rbo,
     normalized_kendall_distance,
-    rank_biased_overlap,
+    run_cutoff_sweep,
 )
-from .geometry import (
-    cat0_excess_contraction,
-    segre_rank1_product_test,
-    shared_prior_jaccard_null,
-)
-from .governance import (
+from cgr_enter.geometry import cross_ancestry_jaccard_nulls, rank1_effect_factorization_test
+from cgr_enter.governance import (
+    AuditFailure,
     GovernanceLedger,
     StrictEnterEncoder,
     dumps_strict,
@@ -33,15 +40,15 @@ from .governance import (
     sha256_file,
     verify_ledger,
 )
-from .hierarchical import (
+from cgr_enter.hierarchical import (
     bh_reject_mask,
     by_reject_mask,
-    glassy_ld_jamming_diagnostic,
-    holevo_coloc_capacity_diagnostic,
+    coloc_power_check,
+    effective_num_tests_liji,
     simes_p,
     two_level_bb_select,
 )
-from .lifted import (
+from cgr_enter.lifted import (
     BAR_INCREMENT,
     STANDING_LOCK_NOTE,
     ClinicalEvidenceRecord,
@@ -54,15 +61,16 @@ from .lifted import (
     check_h1_to_h2_promotion,
     lifted_mean,
 )
-from .meta import (
+from cgr_enter.meta import (
     acat_combine,
+    analytic_tissue_correlation,
     community_preserving_rewiring_null,
     estimate_sigma_op_bound,
     frame_perturbed_stouffer,
     wpm_locus_sensitivity_audit,
 )
-from .rubric import DocumentaryRubric, non_transfer_token
-from .spatial import (
+from cgr_enter.rubric import RUBRIC_REGISTRY, RUBRIC_VERSION, DocumentaryRubric, non_transfer_token
+from cgr_enter.spatial import (
     DELTA_L1000,
     VoronoiWeightsResult,
     clipped_voronoi_weights,
@@ -71,14 +79,17 @@ from .spatial import (
     morans_i_residuals,
 )
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 
 __all__ = [
     "__version__",
     "BAR_INCREMENT",
     "STANDING_LOCK_NOTE",
     "DELTA_L1000",
+    "ONTOLOGY_PIN",
     "PLATFORM_RAW_PROBES",
+    "RUBRIC_VERSION",
+    "RUBRIC_REGISTRY",
     "DocumentaryRubric",
     "non_transfer_token",
     "ASTViolation",
@@ -98,6 +109,7 @@ __all__ = [
     "huber_voronoi_regression",
     "morans_i_residuals",
     "huber_l1000_reversal",
+    "analytic_tissue_correlation",
     "estimate_sigma_op_bound",
     "acat_combine",
     "frame_perturbed_stouffer",
@@ -112,21 +124,23 @@ __all__ = [
     "PoolResult",
     "harmonise_alleles",
     "pool_typed_effects",
-    "cascade_holonomy_audit",
-    "shared_prior_jaccard_null",
-    "segre_rank1_product_test",
-    "cat0_excess_contraction",
+    "sign_consistency_audit",
+    "cross_ancestry_jaccard_nulls",
+    "rank1_effect_factorization_test",
     "simes_p",
     "bh_reject_mask",
     "by_reject_mask",
     "two_level_bb_select",
-    "glassy_ld_jamming_diagnostic",
-    "holevo_coloc_capacity_diagnostic",
+    "effective_num_tests_liji",
+    "coloc_power_check",
+    "collapse_epicv2_probe_id",
     "normalized_kendall_distance",
-    "rank_biased_overlap",
+    "finite_depth_rbo",
     "compute_rvw_sensitivity",
+    "run_cutoff_sweep",
     "check_probe_manifest",
     "assert_legend_mapping_parity",
+    "AuditFailure",
     "StrictEnterEncoder",
     "dumps_strict",
     "sha256_file",

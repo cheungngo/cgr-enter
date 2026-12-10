@@ -1,109 +1,165 @@
+"""M8: Deterministic governance ledger, lockfile verification (G2-G4), persisted sidecar cache (G6),
+length-prefixed Merkle hashing (G5), and strict JSON serialization (dataclasses, frozensets, np.bool_).
 """
-M8: Deterministic Canonical Cache Manifests, Lockfile Verification, and DEVIATIONS.md.
 
-Fixes all v1.0 defects:
-- Separates canonical deterministic `cache_manifest.json` (sorted keys, relative paths,
-  ZERO timestamps, `bytes: None` when absent) from `run_log.json` (timestamps, host, versions).
-- Implements true lockfile statuses: PINNED_MATCH, HASH_MISMATCH, NEW_UNPINNED,
-  MISSING_LOCAL, and PENDING_EXTERNAL (distinguishing local typos from absent external cohorts).
-- Supports Merkle-style directory hashing (for 182 Visium sections) and (path, size, mtime_ns)
-  sidecar hash caching.
-- Integrates Oai272-A conditional bit-gap accounting into DEVIATIONS.md and provides
-  `verify_ledger()` to machine-check manifests.
-- Strict JSON serialization (`allow_nan=False`) handling LiftedValue, Enums, and NumPy types.
-"""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
-import os
 import platform
-from dataclasses import dataclass, field
+import subprocess
+import sys
 from datetime import datetime, timezone
-from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
+import scipy
 
-from .lifted import BAR_INCREMENT, STANDING_LOCK_NOTE, LiftedValue
+from cgr_enter.lifted import BAR_INCREMENT, STANDING_LOCK_NOTE, LiftedValue
+
+
+class AuditFailure(RuntimeError):
+    """Raised when a strict governance audit fails (hash drift or live check failure)."""
+
+
+def _sanitize_for_strict_json(obj: Any) -> Any:
+    """Pre-walk arbitrary payloads to convert dataclasses, LiftedValue, sets, numpy scalars, and forbid NaN/Inf."""
+    if isinstance(obj, LiftedValue):
+        return _sanitize_for_strict_json(obj.to_dict())
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return _sanitize_for_strict_json(dataclasses.asdict(obj))
+    if isinstance(obj, Path):
+        return obj.as_posix()
+    if isinstance(obj, (set, frozenset)):
+        return sorted((_sanitize_for_strict_json(v) for v in obj), key=lambda x: str(x))
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        v = float(obj)
+        if not math.isfinite(v):
+            raise ValueError(f"Non-finite float ({v}) forbidden in strict JSON.")
+        return v
+    if isinstance(obj, np.ndarray):
+        return _sanitize_for_strict_json(obj.tolist())
+    if isinstance(obj, Mapping):
+        return {str(k): _sanitize_for_strict_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_for_strict_json(v) for v in obj]
+    return obj
 
 
 class StrictEnterEncoder(json.JSONEncoder):
-    """Strict JSON encoder forbidding NaN/Infinity and serializing LiftedValue/Enum/NumPy."""
-    def default(self, obj: Any) -> Any:
-        if isinstance(obj, LiftedValue):
-            return obj.to_dict()
-        if isinstance(obj, Enum):
-            return obj.value
-        if isinstance(obj, np.ndarray):
-            return obj.tolist()
-        if isinstance(obj, (np.integer,)):
-            return int(obj)
-        if isinstance(obj, (np.floating,)):
-            v = float(obj)
-            if not math.isfinite(v):
-                return {"status": "NON_FINITE", "repr": str(v)}
-            return v
-        if isinstance(obj, Path):
-            return str(obj)
-        return super().default(obj)
+    """Strict JSON encoder forbidding NaN/Infinity and supporting LiftedValue/dataclasses/numpy."""
+
+    def encode(self, o: Any) -> str:
+        return super().encode(_sanitize_for_strict_json(o))
 
 
 def dumps_strict(payload: Any) -> str:
-    return json.dumps(payload, cls=StrictEnterEncoder, indent=2, sort_keys=True, allow_nan=False)
+    """Serialize payload to canonical strict JSON (forbids NaN/Inf, handles dataclasses & LiftedValue)."""
+    sanitized = _sanitize_for_strict_json(payload)
+    return json.dumps(sanitized, indent=2, sort_keys=True, allow_nan=False)
 
 
-def sha256_file(path: Union[str, Path]) -> str:
-    p = Path(path)
+def sha256_file(path: Union[str, Path], chunk_size: int = 1024 * 1024) -> str:
     h = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
             h.update(chunk)
     return h.hexdigest()
 
 
-def merkle_sha256_directory(directory: Union[str, Path], file_list: Optional[Sequence[str]] = None) -> Tuple[str, int]:
-    """Deterministic Merkle digest over explicit file list (or sorted direct children; no rglob)."""
-    d = Path(directory)
-    if file_list is not None:
-        rel_files = sorted(file_list)
-    else:
-        rel_files = sorted(p.name for p in d.iterdir() if p.is_file())
+def merkle_sha256_directory(
+    directory: Union[str, Path],
+    file_list: Sequence[str],
+) -> Tuple[str, int, List[str]]:
+    """Compute length-prefixed Merkle SHA-256 over an explicit recursive `file_list` (fixes G5).
+
+    Uses unambiguous `<len>:<relpath>\\0<sha256>\\n` framing so special characters cannot collide.
+    """
+    base = Path(directory)
+    if not file_list:
+        raise ValueError(
+            f"Directory cache {base.name} requires an explicit non-empty file_list in config (fixes G5)."
+        )
+    rel_sorted = sorted(Path(f).as_posix() for f in file_list)
     h = hashlib.sha256()
     total_bytes = 0
-    for rel in rel_files:
-        fp = d / rel
+    for rel in rel_sorted:
+        fp = base / rel
         if not fp.is_file():
-            raise FileNotFoundError(f"Expected file missing in directory cache: {fp}")
+            raise FileNotFoundError(f"Expected directory member missing: {rel}")
+        digest = sha256_file(fp)
         total_bytes += fp.stat().st_size
-        h.update(f"{rel}:{sha256_file(fp)}\n".encode("utf-8"))
-    return h.hexdigest(), total_bytes
+        record = f"{len(rel)}:{rel}\0{digest}\n".encode("utf-8")
+        h.update(record)
+    return h.hexdigest(), total_bytes, rel_sorted
 
 
-def atomic_write_text(path: Union[str, Path], text: str) -> None:
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
+def _safe_pkg_version(name: str) -> Optional[str]:
+    try:
+        mod = __import__(name)
+        return str(getattr(mod, "__version__", "installed"))
+    except ImportError:
+        return None
 
 
-@dataclass
+def _git_commit_or_none(cwd: Optional[Path]) -> Optional[str]:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(cwd) if cwd else None,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        return out.strip()
+    except Exception:
+        return None
+
+
+@dataclasses.dataclass
 class GovernanceLedger:
     study_id: str
     version: str
-    root_dir: Optional[Path] = None
-    pinned_digests: Dict[str, str] = field(default_factory=dict)
-    entries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    deviations: List[Dict[str, Any]] = field(default_factory=list)
-    sidecar_cache: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    root_dir: Path
+    root_anchor: str = "00_Studies"
+    pinned_digests: Dict[str, str] = dataclasses.field(default_factory=dict)
+    sidecar_path: Optional[Path] = None
+    config_sha256: Optional[str] = None
+    ontology_pins: Dict[str, str] = dataclasses.field(default_factory=dict)
+    entries: Dict[str, Dict[str, Any]] = dataclasses.field(default_factory=dict)
+    deviations: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
+    sidecar_cache: Dict[str, Dict[str, Any]] = dataclasses.field(default_factory=dict)
 
-    def _hash_with_sidecar(self, p: Path, full_verify: bool = False) -> Tuple[str, int]:
-        st = p.stat()
-        key = str(p)
-        cached = self.sidecar_cache.get(key)
+    def __post_init__(self) -> None:
+        self.root_dir = Path(self.root_dir).resolve()
+        if self.sidecar_path is not None:
+            self.sidecar_path = Path(self.sidecar_path)
+            if self.sidecar_path.is_file():
+                try:
+                    self.sidecar_cache = json.loads(self.sidecar_path.read_text(encoding="utf-8"))
+                except Exception:
+                    self.sidecar_cache = {}
+
+    def _rel_path(self, path: Path) -> str:
+        resolved = path.resolve()
+        try:
+            return resolved.relative_to(self.root_dir).as_posix()
+        except ValueError:
+            return path.as_posix()
+
+    def _hash_with_sidecar(self, path: Path, full_verify: bool = False) -> Tuple[str, int]:
+        rel = self._rel_path(path)
+        st = path.stat()
+        cached = self.sidecar_cache.get(rel)
         if (
             not full_verify
             and cached is not None
@@ -111,8 +167,12 @@ class GovernanceLedger:
             and cached.get("mtime_ns") == st.st_mtime_ns
         ):
             return str(cached["sha256"]), int(st.st_size)
-        digest = sha256_file(p)
-        self.sidecar_cache[key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": digest}
+        digest = sha256_file(path)
+        self.sidecar_cache[rel] = {
+            "size": int(st.st_size),
+            "mtime_ns": int(st.st_mtime_ns),
+            "sha256": digest,
+        }
         return digest, int(st.st_size)
 
     def register_cache(
@@ -126,151 +186,214 @@ class GovernanceLedger:
         full_verify: bool = False,
     ) -> Dict[str, Any]:
         p = Path(path)
-        rel_path = str(p.relative_to(self.root_dir)) if (self.root_dir and p.is_relative_to(self.root_dir)) else str(p)
+        if not p.is_absolute():
+            p = self.root_dir / p
+        rel = self._rel_path(p)
+        pinned = self.pinned_digests.get(name)
 
-        if p.exists():
-            if p.is_dir():
-                digest, n_bytes = merkle_sha256_directory(p, file_list=file_list)
-                kind = "DIRECTORY_MERKLE"
-            else:
-                digest, n_bytes = self._hash_with_sidecar(p, full_verify=full_verify)
-                kind = "FILE"
-
-            pinned = self.pinned_digests.get(name)
-            if pinned is None:
-                status = "NEW_UNPINNED"
-            elif pinned == digest:
-                status = "PINNED_MATCH"
-            else:
-                status = "HASH_MISMATCH"
-                self.log_deviation(
-                    "HASH_MISMATCH",
-                    f"Cache '{name}' digest drift: expected {pinned[:12]}..., observed {digest[:12]}...",
-                    bit_gap=1.0,
-                )
-
+        if not p.exists():
+            status = "PENDING_EXTERNAL" if expected_external else "MISSING_REQUIRED"
             entry = {
                 "name": name,
-                "path": rel_path,
-                "kind": kind,
-                "sha256": digest,
-                "bytes": n_bytes,
-                "n_rows": n_rows,
-                "genome_build": genome_build,
+                "path": rel,
+                "kind": "directory" if file_list else "file",
                 "status": status,
-                "missing_reason": None,
-            }
-        else:
-            status = "PENDING_EXTERNAL" if expected_external else "MISSING_LOCAL"
-            entry = {
-                "name": name,
-                "path": rel_path,
-                "kind": "ABSENT",
                 "sha256": None,
-                "bytes": None,  # Never 0: preserves bot_MISS != 0.0
-                "n_rows": None,
+                "pinned_sha256": pinned,
+                "bytes": None,
                 "genome_build": genome_build,
-                "status": status,
-                "missing_reason": status,
+                "n_rows": n_rows,
+                "file_list": sorted(file_list) if file_list else None,
             }
+            self.entries[name] = entry
+            if not expected_external:
+                self.log_deviation("MISSING_REQUIRED_CACHE", f"Required cache absent at {rel}", severity_weight=1.0)
+            return entry
+
+        if p.is_dir():
+            digest, nbytes, flist = merkle_sha256_directory(p, file_list or [])
+            kind = "directory"
+        else:
+            digest, nbytes = self._hash_with_sidecar(p, full_verify=full_verify)
+            flist = None
+            kind = "file"
+
+        if pinned is None:
+            status = "NEW_UNPINNED"
+        elif digest == pinned:
+            status = "PINNED_MATCH"
+        else:
+            status = "HASH_MISMATCH"
             self.log_deviation(
-                status,
-                f"Cache '{name}' absent at {rel_path}; recorded with bytes=None ({status}).",
-                bit_gap=0.5,
+                "CACHE_HASH_MISMATCH",
+                f"Cache {name} ({rel}) drifted from pinned digest.",
+                severity_weight=1.0,
             )
 
+        entry = {
+            "name": name,
+            "path": rel,
+            "kind": kind,
+            "status": status,
+            "sha256": digest,
+            "pinned_sha256": pinned,
+            "bytes": nbytes,
+            "genome_build": genome_build,
+            "n_rows": n_rows,
+            "file_list": flist,
+        }
         self.entries[name] = entry
         return entry
 
-    def log_deviation(self, code: str, detail: str, bit_gap: float = 0.0) -> None:
-        self.deviations.append({
-            "code": code,
-            "detail": detail,
-            "bit_gap_oai272": float(bit_gap),
-        })
+    def log_deviation(self, code: str, detail: str, severity_weight: float = 0.0) -> None:
+        self.deviations.append(
+            {
+                "code": str(code),
+                "detail": str(detail),
+                "severity_weight": float(severity_weight),
+            }
+        )
 
     def canonical_manifest_dict(self) -> Dict[str, Any]:
-        """Deterministic, timestamp-free manifest (order-independent across registrations)."""
-        ordered_caches = [self.entries[k] for k in sorted(self.entries.keys())]
-        ordered_devs = sorted(self.deviations, key=lambda d: (d["code"], d["detail"]))
-        total_bit_gap = float(sum(d["bit_gap_oai272"] for d in ordered_devs))
+        """Timestamp-free deterministic manifest dictionary."""
         return {
             "study_id": self.study_id,
             "version": self.version,
+            "root_anchor": self.root_anchor,
             "bar_increment": BAR_INCREMENT,
             "standing_lock": STANDING_LOCK_NOTE,
-            "caches": ordered_caches,
-            "n_deviations": len(ordered_devs),
-            "total_conditional_bit_gap_oai272": total_bit_gap,
-            "deviations": ordered_devs,
+            "config_sha256": self.config_sha256,
+            "ontology_pins": dict(sorted(self.ontology_pins.items())),
+            "caches": [self.entries[k] for k in sorted(self.entries)],
+            "n_deviations": len(self.deviations),
+            "total_severity_weight": round(sum(d["severity_weight"] for d in self.deviations), 4),
+            "deviations": list(self.deviations),
         }
+
+    def write_lockfile(self, lock_path: Union[str, Path]) -> Path:
+        """Write deterministic `cache_manifest.lock.json` from all observed cache digests (fixes G2)."""
+        digests = {
+            k: e["sha256"]
+            for k, e in sorted(self.entries.items())
+            if e.get("sha256") is not None
+        }
+        lp = Path(lock_path)
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "study_id": self.study_id,
+            "version": self.version,
+            "root_anchor": self.root_anchor,
+            "digests": digests,
+        }
+        lp.write_text(dumps_strict(payload) + "\n", encoding="utf-8")
+        return lp
 
     def write_artifacts(self, out_dir: Union[str, Path]) -> Tuple[Path, Path, Path]:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        manifest_path = out / "cache_manifest.json"
-        run_log_path = out / "run_log.json"
-        dev_path = out / "DEVIATIONS.md"
 
-        canonical = self.canonical_manifest_dict()
-        manifest_text = dumps_strict(canonical) + "\n"
-        atomic_write_text(manifest_path, manifest_text)
+        manifest_path = out / "cache_manifest.json"
+        manifest_path.write_text(dumps_strict(self.canonical_manifest_dict()) + "\n", encoding="utf-8")
 
         run_log = {
-            "generated_utc": datetime.now(timezone.utc).isoformat(),
-            "python_version": platform.python_version(),
-            "numpy_version": np.__version__,
-            "manifest_sha256": hashlib.sha256(manifest_text.encode("utf-8")).hexdigest(),
+            "study_id": self.study_id,
+            "version": self.version,
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "python_version": sys.version.split()[0],
+            "platform": platform.platform(),
+            "git_commit": _git_commit_or_none(self.root_dir),
+            "config_sha256": self.config_sha256,
+            "packages": {
+                "cgr_enter": self.version,
+                "numpy": np.__version__,
+                "scipy": scipy.__version__,
+                "shapely": _safe_pkg_version("shapely"),
+                "pyarrow": _safe_pkg_version("pyarrow"),
+            },
+            "ontology_pins": self.ontology_pins,
         }
-        atomic_write_text(run_log_path, dumps_strict(run_log) + "\n")
+        run_log_path = out / "run_log.json"
+        run_log_path.write_text(dumps_strict(run_log) + "\n", encoding="utf-8")
 
-        lines = [
-            f"# DEVIATIONS.md — {self.study_id} ({self.version})",
+        dev_lines = [
+            f"# Deviations Ledger — {self.study_id} (v{self.version})",
             "",
-            f"- **Standing Lock:** `BAR_INCREMENT = {BAR_INCREMENT}`",
-            f"- **Logged Deviations:** {canonical['n_deviations']}",
-            f"- **Cumulative Conditional Bit-Gap (`Oai272-A`):** {canonical['total_conditional_bit_gap_oai272']:.3f} bits",
+            f"- Standing lock: `{STANDING_LOCK_NOTE}`",
+            f"- Total deviations: `{len(self.deviations)}`",
+            f"- Total severity weight: `{round(sum(d['severity_weight'] for d in self.deviations), 4)}`",
             "",
         ]
-        if not canonical["deviations"]:
-            lines.append("No deviations logged.")
+        if not self.deviations:
+            dev_lines.append("No deviations recorded.")
         else:
-            for idx, d in enumerate(canonical["deviations"], 1):
-                lines.append(
-                    f"{idx}. **`{d['code']}`** (bit-gap={d['bit_gap_oai272']:.2f}): {d['detail']}"
-                )
-        atomic_write_text(dev_path, "\n".join(lines) + "\n")
-        return manifest_path, dev_path, run_log_path
+            dev_lines.append("| Code | Severity Weight | Detail |")
+            dev_lines.append("|---|---:|---|")
+            for d in self.deviations:
+                dev_lines.append(f"| `{d['code']}` | {d['severity_weight']:.2f} | {d['detail']} |")
+        dev_path = out / "DEVIATIONS.md"
+        dev_path.write_text("\n".join(dev_lines) + "\n", encoding="utf-8")
+
+        # Persist sidecar cache (fixes G6)
+        sidecar_target = self.sidecar_path or (out / ".cgr_hash_cache.json")
+        sidecar_target.write_text(dumps_strict(self.sidecar_cache) + "\n", encoding="utf-8")
+
+        return manifest_path, run_log_path, dev_path
 
 
 def verify_ledger(
     manifest_path: Union[str, Path],
-    root_dir: Optional[Union[str, Path]] = None,
+    lock_path: Union[str, Path],
+    root_dir: Union[str, Path],
 ) -> Dict[str, Any]:
-    """Machine-check a written cache_manifest.json against on-disk bytes."""
+    """Verify manifest AND on-disk files strictly against the pinned lockfile (fixes G3/G4/G5).
+
+    Fails if any cache has a status outside {'PINNED_MATCH', 'PENDING_EXTERNAL'}, if a lockfile
+    entry is missing, or if on-disk re-hashing diverges from the lockfile digest.
+    """
     mp = Path(manifest_path)
-    data = json.loads(mp.read_text(encoding="utf-8"))
-    base = Path(root_dir) if root_dir is not None else mp.parent
+    lp = Path(lock_path)
+    root = Path(root_dir).resolve()
+
+    manifest = json.loads(mp.read_text(encoding="utf-8"))
+    lock_digests: Dict[str, str] = json.loads(lp.read_text(encoding="utf-8")).get("digests", {})
+
     mismatches: List[str] = []
-    verified = 0
-    for c in data.get("caches", []):
-        if c["status"] in ("PENDING_EXTERNAL", "MISSING_LOCAL"):
-            if c["bytes"] is not None:
-                mismatches.append(f"{c['name']}: absent cache has non-null bytes")
+    verified_count = 0
+
+    for entry in manifest.get("caches", []):
+        name = entry["name"]
+        status = entry.get("status")
+        rel = entry["path"]
+        if status not in ("PINNED_MATCH", "PENDING_EXTERNAL"):
+            mismatches.append(f"{name}: unacceptable status {status}")
             continue
-        p = Path(c["path"])
-        if not p.is_absolute():
-            p = base / p
-        if not p.exists():
-            mismatches.append(f"{c['name']}: file vanished at {p}")
+        if status == "PENDING_EXTERNAL":
             continue
-        obs = merkle_sha256_directory(p)[0] if p.is_dir() else sha256_file(p)
-        if obs != c["sha256"]:
-            mismatches.append(f"{c['name']}: SHA256 mismatch")
+        if name not in lock_digests:
+            mismatches.append(f"{name}: missing from lockfile")
+            continue
+
+        fp = root / rel
+        if not fp.exists():
+            mismatches.append(f"{name}: vanished at {rel}")
+            continue
+        if entry.get("kind") == "directory":
+            flist = entry.get("file_list") or []
+            if not flist:
+                mismatches.append(f"{name}: directory missing file_list in manifest")
+                continue
+            obs_digest, _, _ = merkle_sha256_directory(fp, flist)
         else:
-            verified += 1
+            obs_digest = sha256_file(fp)
+
+        if obs_digest != lock_digests[name]:
+            mismatches.append(f"{name}: on-disk digest drift against lockfile")
+            continue
+        verified_count += 1
+
     return {
-        "passed": len(mismatches) == 0 and data.get("bar_increment") == 0,
-        "verified_count": verified,
+        "passed": len(mismatches) == 0,
+        "verified_count": verified_count,
         "mismatches": mismatches,
+        "root_anchor": manifest.get("root_anchor"),
     }
