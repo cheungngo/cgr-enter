@@ -1,7 +1,6 @@
-"""Compact versioned documentary rubric registry for cgr_enter v3.0.0.
+"""Compact versioned documentary rubric registry for cgr_enter v4.0.0.
 
-Replaces verbose prose payloads with stable registry IDs so manifests and JSON
-outputs stay compact while remaining auditable against a single versioned table.
+DocumentaryRubric validates basis_id and refusal_id against RUBRIC_REGISTRY in __post_init__.
 """
 
 from __future__ import annotations
@@ -9,34 +8,40 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict
 
-RUBRIC_VERSION = "v3.0.0"
+RUBRIC_VERSION = "v4.0.0"
 
 RUBRIC_REGISTRY: Dict[str, str] = {
-    "M1.HV@v3": "Tissue-clipped per-section Voronoi + LAD-Huber IRLS with CR2/t_(G-1) cluster SE.",
-    "M1.R1@v3": "Area-weighted estimand differs from spot average; finite spatial correlation != causality.",
-    "M2.WEYL@v3": "Directional Weyl correlated Stouffer (conditional on bootstrap covariance bound event).",
-    "M2.ACAT@v3": "Non-directional ACAT combination with pre-registered p_max cap and exact extreme-tail evaluation.",
-    "M2.R1@v3": "Sensitivity interval reflects covariance estimation error only, not biological effect CI.",
-    "M3.CONE@v3": "4-field ontology DomainCone with pre-arithmetic strand/palindrome harmonization and REML/PM-HKSJ.",
-    "M3.R1@v3": "Incompatible biological cones are never pooled; sign-cancellation shortfall is diagnostic only.",
-    "M4.NULL@v3": "Gene-level two-null cross-ancestry Jaccard framework (Null A independent vs. Null B full sharing).",
-    "M4.R1@v3": "Exceeding Null A is necessary but not sufficient for independent clinical replication.",
-    "M5.BB14@v3": "Benjamini-Bogomolov (2014) two-level selective inference (Level-1 Simes+BH, Level-2 BH/BY at q2*R/L).",
-    "M5.R1@v3": "Controls average selective FDR over selected blocks under PRDS/arbitrary dependence.",
-    "M6.GATE@v3": "Fail-closed H1->H2 genetic colocalization gate orthogonal to clinical evidence (BAR_INCREMENT=0).",
-    "M6.R1@v3": "Association != colocalization != clinical efficacy (BAR_INCREMENT=0).",
-    "M6.INV@v3": "Invalid or non-finite input quarantined by fail-closed evidentiary gate.",
+    "M1.HV@v4": "Per-section ordered tissue-clipped Voronoi + LAD-Huber IRLS with symmetric CR2/Bell-McCaffrey df.",
+    "M1.R1@v4": "Area-weighted estimand differs from spot average; finite spatial correlation != causality.",
+    "M2.WEYL@v4": "Directional Weyl correlated Stouffer sensitivity interval (unconditional bound alpha + (1-conf)).",
+    "M2.ACAT@v4": "Exact-identity non-directional ACAT (p_max cap is slightly anti-conservative; log-p safe for |z|>38).",
+    "M2.R1@v4": "Sensitivity interval reflects covariance estimation error only, not biological effect CI.",
+    "M3.CONE@v4": "4-field DomainCone with strict variant/allele/palindrome harmonization and pre-specified PM-HKSJ or GLS.",
+    "M3.R1@v4": "Incompatible biological cones are never pooled; cross-layer cascades combine Z-tests only, never betas.",
+    "M4.NULL@v4": "Calibrated gene-level two-null cross-ancestry Jaccard framework (Null A independent vs. Null B shared).",
+    "M4.R1@v4": "Exceeding Null A is necessary but not sufficient for independent clinical replication.",
+    "M5.BB14@v4": "Benjamini-Bogomolov (2014) two-level selective inference (Simes+BH under PRDS; Bonferroni+BY under ARBITRARY).",
+    "M5.R1@v4": "Controls average selective FDR over selected families under family-level independence.",
+    "M6.GATE@v4": "Fail-closed H0/H1/H2 genetic colocalization gate orthogonal to clinical evidence (BAR_INCREMENT=0).",
+    "M6.R1@v4": "Association != colocalization != clinical efficacy (separate record types; BAR_INCREMENT=0).",
+    "M6.INV@v4": "Invalid or non-finite input quarantined to H0_NO_EVIDENCE by fail-closed gate.",
 }
 
 
 @dataclass(frozen=True)
 class DocumentaryRubric:
-    """Compact four-field documentary rubric referencing RUBRIC_REGISTRY."""
+    """Compact four-field documentary rubric validated against RUBRIC_REGISTRY."""
 
     observed_metric: str
     basis_id: str
     refusal_id: str
     separation_token: str
+
+    def __post_init__(self) -> None:
+        if self.basis_id not in RUBRIC_REGISTRY:
+            raise ValueError(f"Unknown rubric basis_id: {self.basis_id!r}")
+        if self.refusal_id not in RUBRIC_REGISTRY:
+            raise ValueError(f"Unknown rubric refusal_id: {self.refusal_id!r}")
 
     def to_dict(self) -> Dict[str, str]:
         return {
@@ -48,5 +53,4 @@ class DocumentaryRubric:
 
 
 def non_transfer_token(method_id: str, scope_code: str) -> str:
-    """Emit a compact non-transfer token encoding the BAR_INCREMENT=0 lock."""
     return f"NON_TRANSFER[{method_id}:{scope_code}:BAR_INCREMENT=0]"

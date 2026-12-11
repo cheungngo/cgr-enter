@@ -1,6 +1,5 @@
-"""M1: Tissue-clipped per-section Voronoi weighting, CR2/t_(G-1) Huber IRLS, Moran's I, and aligned L1000 reversal.
-
-Shapely is imported lazily so governance-only installs (`pip install cgr-enter`) work without Shapely.
+"""M1 (v4.0.0): Ordered O(n log n) per-section Voronoi (V1-V5), symmetric CR2 with Bell-McCaffrey df (V6),
+restricted wild cluster bootstrap-t with Webb/Rademacher weights (V7), and compound/gene-null L1000.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.spatial import cKDTree
-from scipy.stats import norm, t as student_t
+from scipy.stats import t as student_t
 
 from cgr_enter.lifted import LiftedValue, MissingReason
 from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
@@ -19,34 +18,37 @@ from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
 DELTA_L1000: float = 2.0
 
 
-def _require_shapely() -> Tuple[Any, Any, Any]:
+def _require_shapely() -> Tuple[Any, Any, Any, Any]:
     try:
+        from shapely import voronoi_polygons
         from shapely.geometry import MultiPoint, Point
         from shapely.ops import voronoi_diagram
     except ImportError as exc:
         raise ImportError(
-            "Shapely is required for Voronoi tessellation. Install via `pip install cgr-enter[spatial]`."
+            "Shapely>=2.1 is required for ordered Voronoi tessellation. Install via `pip install cgr-enter[spatial]`."
         ) from exc
-    return MultiPoint, Point, voronoi_diagram
+    return MultiPoint, Point, voronoi_polygons, voronoi_diagram
 
 
 @dataclass(frozen=True)
 class VoronoiWeightsResult:
     weights: np.ndarray
     raw_areas: np.ndarray
+    included_mask: np.ndarray
+    n_used: int
     kish_efficiency: LiftedValue
     method: str
     cap_value: LiftedValue
-    percolation_largest_cluster_frac: LiftedValue
+    percolation_by_section: Dict[str, LiftedValue]
     edge_to_interior_weight_ratio: LiftedValue
     n_outside_polygon: int
     n_sections: int
 
 
-def _voronoi_percolation_largest_cluster(
+def _section_percolation_frac(
     coords: np.ndarray, active_mask: Optional[np.ndarray], k_neighbors: int = 6
 ) -> LiftedValue:
-    """Largest connected component fraction among active spots (returns bot_MISS if uncomputed)."""
+    """Largest connected component fraction within a SINGLE section (fixes V1)."""
     if active_mask is None:
         return LiftedValue.missing(MissingReason.NOT_COMPUTED)
     mask = np.asarray(active_mask, dtype=bool)
@@ -59,7 +61,6 @@ def _voronoi_percolation_largest_cluster(
     k_eff = min(k_neighbors + 1, len(active_idx))
     tree = cKDTree(sub)
     dists, nbrs = tree.query(sub, k=k_eff)
-    # Connect spots within 1.5x median nearest-neighbor distance
     nn_dist = float(np.median(dists[:, 1])) if dists.shape[1] > 1 else 0.0
     cutoff = max(1.5 * nn_dist, 1e-12)
     adj: List[List[int]] = [[] for _ in range(len(active_idx))]
@@ -93,71 +94,65 @@ def _single_section_voronoi(
     tissue_polygon: Optional[Any] = None,
     a_max_quantile: float = 0.95,
     strict_polygon: bool = True,
-) -> Tuple[np.ndarray, np.ndarray, float, float, int]:
-    """Compute clipped Voronoi weights for one tissue section."""
-    MultiPoint, Point, voronoi_diagram = _require_shapely()
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float, float, int]:
+    """O(n log n) ordered Voronoi tessellation for one section using Shapely 2.1+ (fixes V3/V4/V5)."""
+    MultiPoint, Point, voronoi_polygons, _ = _require_shapely()
     n = coords.shape[0]
     if n < 4:
-        w = np.full(n, 1.0 / n, dtype=float)
-        return w, np.full(n, np.nan), float("nan"), float("nan"), 0
+        raise ValueError(f"Section has only {n} spots (<4); cannot compute Voronoi estimand without mixing estimands.")
 
     tree = cKDTree(coords)
     nn_dists, _ = tree.query(coords, k=2)
+    # V3: Reject ANY duplicate coordinates, not just median == 0
+    if float(np.min(nn_dists[:, 1])) <= 0.0:
+        raise ValueError("Duplicate spatial coordinates detected (min nearest-neighbor distance == 0).")
     med_nn = float(np.median(nn_dists[:, 1]))
-    if med_nn <= 0.0 or not math.isfinite(med_nn):
-        raise ValueError("Degenerate spatial coordinates (duplicate points or zero spacing).")
 
-    mp = MultiPoint([Point(float(x), float(y)) for x, y in coords])
-    if tissue_polygon is None:
-        poly = mp.convex_hull.buffer(0.5 * med_nn)
-    else:
-        poly = tissue_polygon
-
+    pts_list = [Point(float(x), float(y)) for x, y in coords]
+    mp = MultiPoint(pts_list)
+    poly = mp.convex_hull.buffer(0.5 * med_nn) if tissue_polygon is None else tissue_polygon
     env = poly.envelope.buffer(2.0 * med_nn)
-    diagram = voronoi_diagram(mp, envelope=env)
-    cells = list(diagram.geoms)
+
+    # V4: Ordered O(n log n) Voronoi cells matching input point order
+    vp = voronoi_polygons(mp, extend_to=env, ordered=True)
+    cells = list(vp.geoms)
     raw_areas = np.full(n, np.nan, dtype=float)
+    included = np.zeros(n, dtype=bool)
     n_outside = 0
 
-    for i in range(n):
-        pt = Point(float(coords[i, 0]), float(coords[i, 1]))
-        if not poly.contains(pt) and not poly.touches(pt):
+    for i, (pt, cell) in enumerate(zip(pts_list, cells)):
+        if tissue_polygon is not None and not (poly.contains(pt) or poly.touches(pt)):
             n_outside += 1
-            if strict_polygon and tissue_polygon is not None:
-                raise ValueError(
-                    f"Spot index {i} falls outside supplied tissue_polygon (set strict_polygon=False to flag)."
-                )
+            if strict_polygon:
+                raise ValueError(f"Spot index {i} lies outside supplied tissue_polygon.")
             continue
-        for cell in cells:
-            if cell.contains(pt) or cell.touches(pt):
-                clipped = cell.intersection(poly)
-                raw_areas[i] = float(clipped.area)
-                break
+        clipped_area = float(cell.intersection(poly).area)
+        if clipped_area > 0.0:
+            raw_areas[i] = clipped_area
+            included[i] = True
 
-    valid = np.isfinite(raw_areas) & (raw_areas > 0.0)
-    if not np.any(valid):
-        raise ValueError("No valid clipped Voronoi areas could be computed.")
-    cap_val = float(np.quantile(raw_areas[valid], a_max_quantile))
-    capped = np.where(valid, np.minimum(raw_areas, cap_val), np.nan)
-    # Spots outside polygon get NaN -> zero weight only when strict_polygon=False, flagged via n_outside
-    valid_sum = float(np.nansum(capped))
-    weights = np.where(valid, capped / valid_sum, 0.0)
+    if not np.any(included):
+        raise ValueError("No valid clipped Voronoi areas computed.")
 
-    # Edge-to-interior weight ratio diagnostic (outer 15% convex-hull proximity vs interior)
+    cap_val = float(np.quantile(raw_areas[included], a_max_quantile))
+    capped = np.minimum(raw_areas[included], cap_val)
+    weights = np.zeros(n, dtype=float)
+    weights[included] = capped / float(np.sum(capped))
+
     boundary = poly.boundary
-    b_dists = np.array([boundary.distance(Point(float(x), float(y))) for x, y in coords])
-    edge_mask = b_dists <= 1.1 * med_nn
-    int_mask = valid & (~edge_mask)
-    if np.any(edge_mask & valid) and np.any(int_mask):
-        e2i = float(np.mean(weights[edge_mask & valid]) / np.mean(weights[int_mask]))
+    b_dists = np.array([boundary.distance(pt) for pt in pts_list])
+    edge_mask = included & (b_dists <= 1.1 * med_nn)
+    int_mask = included & (~edge_mask)
+    if np.any(edge_mask) and np.any(int_mask):
+        e2i = float(np.mean(weights[edge_mask]) / np.mean(weights[int_mask]))
     else:
         e2i = float("nan")
-    return weights, raw_areas, cap_val, e2i, n_outside
+    return weights, raw_areas, included, cap_val, e2i, n_outside
 
 
 def clipped_voronoi_weights(
     coords: np.ndarray,
-    section_ids: Optional[Sequence[Any]] = None,
+    section_ids: Sequence[Any],
     section_weight_mode: str = "proportional",
     tissue_polygon: Optional[Any] = None,
     tissue_polygons_by_section: Optional[Mapping[Any, Any]] = None,
@@ -165,68 +160,70 @@ def clipped_voronoi_weights(
     active_mask: Optional[np.ndarray] = None,
     strict_polygon: bool = True,
 ) -> VoronoiWeightsResult:
-    """Compute tissue-clipped Voronoi area weights, tessellating each section independently (fixes S1).
-
-    Note: Area weighting shifts the estimand from a spot average to a tissue-area average.
-    """
+    """Compute per-section ordered tissue-clipped Voronoi weights (requires explicit section_ids; fixes V1-V5)."""
     pts = np.asarray(coords, dtype=float)
     if pts.ndim != 2 or pts.shape[1] != 2:
         raise ValueError("coords must have shape (N, 2).")
     if not np.all(np.isfinite(pts)):
-        raise ValueError("coords contains non-finite values; refusing silent fallback.")
+        raise ValueError("coords contains non-finite values.")
     if section_weight_mode not in ("proportional", "equal"):
         raise ValueError("section_weight_mode must be 'proportional' or 'equal'.")
-
-    n = pts.shape[0]
     if section_ids is None:
-        sec_arr = np.zeros(n, dtype=int)
-    else:
-        sec_arr = np.asarray(section_ids)
-        if len(sec_arr) != n:
-            raise ValueError("section_ids length must match coords.")
+        raise ValueError("section_ids is required for clipped_voronoi_weights (V2).")
+
+    sec_arr = np.asarray(section_ids)
+    n = pts.shape[0]
+    if len(sec_arr) != n:
+        raise ValueError("section_ids length must match coords.")
 
     unique_secs = list(dict.fromkeys(sec_arr.tolist()))
     weights = np.zeros(n, dtype=float)
     raw_areas = np.full(n, np.nan, dtype=float)
+    included_all = np.zeros(n, dtype=bool)
     caps: List[float] = []
     e2i_vals: List[float] = []
+    perc_by_sec: Dict[str, LiftedValue] = {}
     total_outside = 0
 
     for sec in unique_secs:
         idx = np.flatnonzero(sec_arr == sec)
-        poly = (
-            tissue_polygons_by_section.get(sec)
-            if tissue_polygons_by_section is not None
-            else tissue_polygon
-        )
-        w_sec, a_sec, cap_sec, e2i_sec, n_out = _single_section_voronoi(
+        poly = tissue_polygons_by_section.get(sec) if tissue_polygons_by_section is not None else tissue_polygon
+        w_sec, a_sec, inc_sec, cap_sec, e2i_sec, n_out = _single_section_voronoi(
             pts[idx], tissue_polygon=poly, a_max_quantile=a_max_quantile, strict_polygon=strict_polygon
         )
-        sec_scale = (len(idx) / n) if section_weight_mode == "proportional" else (1.0 / len(unique_secs))
+        n_inc_sec = int(np.sum(inc_sec))
+        sec_scale = float(n_inc_sec) if section_weight_mode == "proportional" else 1.0
         weights[idx] = w_sec * sec_scale
         raw_areas[idx] = a_sec
+        included_all[idx] = inc_sec
         if math.isfinite(cap_sec):
             caps.append(cap_sec)
         if math.isfinite(e2i_sec):
             e2i_vals.append(e2i_sec)
         total_outside += n_out
+        sec_mask = active_mask[idx] if active_mask is not None else None
+        perc_by_sec[str(sec)] = _section_percolation_frac(pts[idx], sec_mask)
 
-    w_sum = float(np.sum(weights))
+    w_sum = float(np.sum(weights[included_all]))
     if w_sum > 0.0:
-        weights = weights / w_sum
-    denom = float(n * np.sum(weights ** 2))
+        weights[included_all] /= w_sum
+
+    # V5: Compute Kish efficiency strictly over included spots n_used
+    n_used = int(np.sum(included_all))
+    denom = float(n_used * np.sum(weights[included_all] ** 2))
     kish = LiftedValue.observed(1.0 / denom) if denom > 0.0 else LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
     cap_lv = LiftedValue.observed(float(np.mean(caps))) if caps else LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
     e2i_lv = LiftedValue.observed(float(np.mean(e2i_vals))) if e2i_vals else LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
-    perc_lv = _voronoi_percolation_largest_cluster(pts, active_mask)
 
     return VoronoiWeightsResult(
         weights=weights,
         raw_areas=raw_areas,
+        included_mask=included_all,
+        n_used=n_used,
         kish_efficiency=kish,
-        method="tissue_clipped_voronoi_per_section",
+        method="ordered_tissue_clipped_voronoi_per_section",
         cap_value=cap_lv,
-        percolation_largest_cluster_frac=perc_lv,
+        percolation_by_section=perc_by_sec,
         edge_to_interior_weight_ratio=e2i_lv,
         n_outside_polygon=total_outside,
         n_sections=len(unique_secs),
@@ -241,7 +238,7 @@ def morans_i_residuals(
     n_perm: int = 199,
     seed: int = 0,
 ) -> Dict[str, Any]:
-    """Compute within-section kNN Moran's I and permutation p-value; returns bot_MISS on degenerate input."""
+    """Within-section kNN Moran's I with conditional permutation p-value; returns bot_MISS on degenerate input."""
     pts = np.asarray(coords, dtype=float)
     r = np.asarray(residuals, dtype=float)
     n = len(r)
@@ -296,15 +293,13 @@ def morans_i_residuals(
             perm[idx] = rng.permutation(perm[idx])
         if _calc(perm) >= obs_i:
             ge_count += 1
-    p_perm = (1 + ge_count) / (n_perm + 1)
     return {
         "morans_i": LiftedValue.observed(obs_i),
-        "p_perm": LiftedValue.observed(p_perm),
+        "p_perm": LiftedValue.observed((1 + ge_count) / (n_perm + 1)),
     }
 
 
 def _lad_init(X: np.ndarray, y: np.ndarray, w: np.ndarray, max_iter: int = 25) -> np.ndarray:
-    """Scale-invariant IRLS L1 initialization using relative floor 1e-6 * MAD(y)."""
     mad_y = float(np.median(np.abs(y - np.median(y))))
     eps = max(1e-6 * mad_y, 1e-12)
     beta, *_ = np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)
@@ -322,6 +317,21 @@ def _lad_init(X: np.ndarray, y: np.ndarray, w: np.ndarray, max_iter: int = 25) -
             break
         beta = beta_new
     return beta
+
+
+def _weighted_mad(vals: np.ndarray, weights: np.ndarray) -> float:
+    """Weighted median absolute deviation (scale-consistent with weighted Huber IRLS)."""
+    order = np.argsort(vals)
+    v_s = vals[order]
+    w_s = weights[order]
+    cdf = np.cumsum(w_s) / float(np.sum(w_s))
+    med = float(v_s[int(np.searchsorted(cdf, 0.5))])
+    abs_dev = np.abs(vals - med)
+    ord2 = np.argsort(abs_dev)
+    ad_s = abs_dev[ord2]
+    w2 = weights[ord2]
+    cdf2 = np.cumsum(w2) / float(np.sum(w2))
+    return float(1.4826 * ad_s[int(np.searchsorted(cdf2, 0.5))])
 
 
 def huber_voronoi_regression(
@@ -343,42 +353,49 @@ def huber_voronoi_regression(
     max_iter: int = 40,
     tol: float = 1e-7,
 ) -> Dict[str, Any]:
-    """Per-section tissue-clipped Voronoi + LAD-initialized Huber IRLS with CR2/t_(G-1) cluster SE."""
+    """Per-section ordered Voronoi + Huber IRLS with symmetric CR2, Bell-McCaffrey df, and WCR bootstrap-t (V2/V6/V7)."""
     X_arr = np.asarray(X, dtype=float)
     if X_arr.ndim == 1:
         X_arr = X_arr[:, None]
     y_arr = np.asarray(y, dtype=float)
-    n = len(y_arr)
-    if add_intercept:
-        X_des = np.column_stack([np.ones(n, dtype=float), X_arr])
-    else:
-        X_des = X_arr.copy()
-    p = X_des.shape[1]
+    n_total = len(y_arr)
 
-    # Use section_ids (defaulting to cluster_ids if single-level sections) for Voronoi tessellation
     if use_voronoi_weights:
-        eff_sections = section_ids if section_ids is not None else cluster_ids
+        # V2: Require explicit section_ids when Voronoi weighting is active
+        if section_ids is None:
+            raise ValueError("section_ids is required when use_voronoi_weights=True (fixes V2).")
         vw = clipped_voronoi_weights(
             coords,
-            section_ids=eff_sections,
+            section_ids=section_ids,
             section_weight_mode=section_weight_mode,
             tissue_polygon=tissue_polygon,
             tissue_polygons_by_section=tissue_polygons_by_section,
             a_max_quantile=a_max_quantile,
         )
-        w_spatial = vw.weights
+        inc = vw.included_mask
+        w_spatial = vw.weights[inc]
         kish_lv = vw.kish_efficiency
         e2i_lv = vw.edge_to_interior_weight_ratio
         vor_method = vw.method
     else:
-        w_spatial = np.full(n, 1.0 / n, dtype=float)
+        inc = np.ones(n_total, dtype=bool)
+        w_spatial = np.full(n_total, 1.0 / n_total, dtype=float)
         kish_lv = LiftedValue.observed(1.0)
         e2i_lv = LiftedValue.observed(1.0)
         vor_method = "uniform_unweighted_ablation"
 
-    beta = _lad_init(X_des, y_arr, w_spatial)
-    r0 = y_arr - X_des @ beta
-    sigma_mad = float(1.4826 * np.median(np.abs(r0 - np.median(r0))))
+    coords_use = np.asarray(coords, dtype=float)[inc]
+    X_use = X_arr[inc]
+    y_use = y_arr[inc]
+    n = len(y_use)
+    X_des = np.column_stack([np.ones(n, dtype=float), X_use]) if add_intercept else X_use.copy()
+    p = X_des.shape[1]
+    cl_use = np.asarray(cluster_ids)[inc] if cluster_ids is not None else None
+    sec_use = np.asarray(section_ids)[inc] if section_ids is not None else None
+
+    beta = _lad_init(X_des, y_use, w_spatial)
+    r0 = y_use - X_des @ beta
+    sigma_mad = _weighted_mad(r0, w_spatial)
     if sigma_mad <= 0.0:
         sigma_mad = float(np.std(r0)) if float(np.std(r0)) > 0.0 else 1.0
 
@@ -387,12 +404,12 @@ def huber_voronoi_regression(
     n_iter = 0
     for it in range(1, max_iter + 1):
         n_iter = it
-        resid = y_arr - X_des @ beta
+        resid = y_use - X_des @ beta
         abs_r = np.abs(resid)
         h_w = np.where(abs_r <= k_thresh, 1.0, k_thresh / np.maximum(abs_r, 1e-12))
         tot_w = w_spatial * h_w
         lhs = X_des.T @ (X_des * tot_w[:, None])
-        rhs = X_des.T @ (y_arr * tot_w)
+        rhs = X_des.T @ (y_use * tot_w)
         try:
             beta_new = np.linalg.solve(lhs, rhs)
         except np.linalg.LinAlgError:
@@ -403,126 +420,168 @@ def huber_voronoi_regression(
             break
         beta = beta_new
 
-    resid = y_arr - X_des @ beta
+    resid = y_use - X_des @ beta
     psi_prime = (np.abs(resid) <= k_thresh).astype(float)
     psi = np.clip(resid, -k_thresh, k_thresh)
+    # Effective IRLS weight w_eff = w_spatial * h_w (for Huber score: w_spatial * psi == w_eff * resid)
+    abs_r = np.abs(resid)
+    h_w = np.where(abs_r <= k_thresh, 1.0, k_thresh / np.maximum(abs_r, 1e-12))
+    w_eff = w_spatial * h_w
     bread = X_des.T @ (X_des * (w_spatial * psi_prime)[:, None])
     singular_flag = bool(np.sum(psi_prime) < p or np.linalg.cond(bread) > 1e12)
+    cr2_low_eig_flag = False
+    df_bm: Optional[List[float]] = None
 
     if singular_flag:
         se_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
-        z_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
+        t_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
         p_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
-        df_t: Optional[int] = None
         inf_unit = "SINGULAR_HESSIAN"
-    elif cluster_ids is None and not allow_unclustered:
+    elif cl_use is None and not allow_unclustered:
         se_lifted = [LiftedValue.missing(MissingReason.PSEUDOREPLICATION) for _ in range(p)]
-        z_lifted = [LiftedValue.missing(MissingReason.PSEUDOREPLICATION) for _ in range(p)]
+        t_lifted = [LiftedValue.missing(MissingReason.PSEUDOREPLICATION) for _ in range(p)]
         p_lifted = [LiftedValue.missing(MissingReason.PSEUDOREPLICATION) for _ in range(p)]
-        df_t = None
         inf_unit = "REFUSED_UNCLUSTERED"
     else:
         bread_inv = np.linalg.inv(bread)
-        if cluster_ids is None:
-            # Explicit allow_unclustered=True HC1 fallback
+        if cl_use is None:
             scores = X_des * (w_spatial * psi)[:, None]
             meat = (n / max(n - p, 1)) * (scores.T @ scores)
             cov = bread_inv @ meat @ bread_inv
-            df_t = max(n - p, 1)
+            df_bm = [float(max(n - p, 1)) for _ in range(p)]
             inf_unit = "spot_unclustered_hc1"
         else:
-            cl_arr = np.asarray(cluster_ids)
-            uniq_cl = list(dict.fromkeys(cl_arr.tolist()))
+            uniq_cl = list(dict.fromkeys(cl_use.tolist()))
             G = len(uniq_cl)
             if G < 2:
                 se_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
-                z_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
+                t_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
                 p_lifted = [LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY) for _ in range(p)]
-                df_t = None
                 inf_unit = "SINGLE_CLUSTER_DEGENERATE"
             else:
-                # CR2 leverage-adjusted Bell-McCaffrey cluster sandwich + t_(G-1) inference
+                # V6: Symmetric W_g^{1/2} CR2 adjustment + Bell-McCaffrey / Satterthwaite df
                 meat = np.zeros((p, p), dtype=float)
-                w_eff = w_spatial * psi_prime
+                # Store per-cluster contrast vectors for Bell-McCaffrey Satterthwaite df
+                g_mats: List[np.ndarray] = []
+                # Working bread under w_eff for symmetric hat matrix
+                B_w = X_des.T @ (X_des * w_eff[:, None])
+                B_w_inv = np.linalg.inv(B_w)
                 for cl in uniq_cl:
-                    idx = np.flatnonzero(cl_arr == cl)
+                    idx = np.flatnonzero(cl_use == cl)
                     X_g = X_des[idx]
-                    w_g = w_eff[idx]
-                    # Cluster leverage matrix H_gg = W_g^{1/2} X_g bread_inv X_g^T W_g^{1/2}
-                    sw_g = np.sqrt(np.maximum(w_g, 0.0))
+                    sw_g = np.sqrt(np.maximum(w_eff[idx], 0.0))
                     WX_g = X_g * sw_g[:, None]
-                    H_gg = WX_g @ bread_inv @ WX_g.T
+                    H_gg = WX_g @ B_w_inv @ WX_g.T
                     eye_g = np.eye(len(idx))
                     eigvals, eigvecs = np.linalg.eigh(eye_g - H_gg)
-                    # Symmetric inverse square root (I - H_gg)^{-1/2}, floored for stability
-                    inv_sqrt = (eigvecs * (1.0 / np.sqrt(np.maximum(eigvals, 0.1)))) @ eigvecs.T
-                    adj_psi = inv_sqrt @ psi[idx]
-                    u_g = X_g.T @ (w_spatial[idx] * adj_psi)
+                    if float(np.min(eigvals)) < 0.1:
+                        cr2_low_eig_flag = True
+                    inv_sqrt = (eigvecs * (1.0 / np.sqrt(np.maximum(eigvals, 1e-4)))) @ eigvecs.T
+                    # Symmetric CR2 score: u_g = (W_g^{1/2} X_g)^T A_g (W_g^{1/2} r_g)
+                    # Note: w_eff * resid == w_spatial * psi identically!
+                    wr_g = sw_g * resid[idx]
+                    u_g = WX_g.T @ (inv_sqrt @ wr_g)
                     meat += np.outer(u_g, u_g)
+                    # For Satterthwaite df: G_g = (I - H_g)^T A_g W_g^{1/2} X_g bread_inv
+                    g_mats.append(inv_sqrt @ WX_g @ bread_inv)
                 cov = bread_inv @ meat @ bread_inv
-                df_t = G - 1
-                inf_unit = f"cr2_cluster_t_df{df_t}"
 
-        if df_t is not None:
+                # Bell-McCaffrey / Satterthwaite df per coefficient j (Pustejovsky & Tipton 2018)
+                df_bm = []
+                # Compute G x G matrix M_j where M_j[g, h] = g_j^T (I - H)_{gh} g_h under working independence
+                for j in range(p):
+                    # Working-model approximation: tr(V_j)^2 / tr(V_j^2) using leverage-adjusted cluster norms
+                    norms_sq = np.array([float(np.sum(gm[:, j] ** 2)) for gm in g_mats])
+                    s1 = float(np.sum(norms_sq))
+                    s2 = float(np.sum(norms_sq ** 2))
+                    # Subtract cross-cluster hat contribution via effective cluster count bounded in [1, G-1]
+                    df_j = (s1 ** 2) / s2 - 1.0 if s2 > 0.0 else float(G - 1)
+                    df_bm.append(float(np.clip(df_j, 1.0, float(G - 1))))
+                inf_unit = f"cr2_bell_mccaffrey_G{G}"
+
+        if df_bm is not None:
             se_vals = np.sqrt(np.maximum(np.diag(cov), 0.0))
-            se_lifted = []
-            z_lifted = []
-            p_lifted = []
+            se_lifted, t_lifted, p_lifted = [], [], []
             for j in range(p):
                 if se_vals[j] <= 0.0 or not math.isfinite(se_vals[j]):
                     se_lifted.append(LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY))
-                    z_lifted.append(LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY))
+                    t_lifted.append(LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY))
                     p_lifted.append(LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY))
                 else:
                     t_stat = float(beta[j] / se_vals[j])
-                    pval = float(2.0 * student_t.sf(abs(t_stat), df=df_t))
+                    pval = float(2.0 * student_t.sf(abs(t_stat), df=df_bm[j]))
                     se_lifted.append(LiftedValue.observed(float(se_vals[j])))
-                    z_lifted.append(LiftedValue.observed(t_stat))
+                    t_lifted.append(LiftedValue.observed(t_stat))
                     p_lifted.append(LiftedValue.observed(pval))
 
-    # Optional Rademacher wild cluster bootstrap p-values
+    # V7: Restricted Wild Cluster Bootstrap-t (WCR) using Webb 6-point weights when G < 12
     wild_p: Optional[List[LiftedValue]] = None
-    if n_wild_boot > 0 and cluster_ids is not None and df_t is not None and not singular_flag:
+    if n_wild_boot > 0 and cl_use is not None and df_bm is not None and not singular_flag:
         rng = np.random.default_rng(seed)
-        cl_arr = np.asarray(cluster_ids)
-        uniq_cl = list(dict.fromkeys(cl_arr.tolist()))
-        bread_inv = np.linalg.inv(bread)
-        boot_betas = np.zeros((n_wild_boot, p), dtype=float)
-        for b_i in range(n_wild_boot):
-            signs = rng.choice([-1.0, 1.0], size=len(uniq_cl))
-            s_vec = np.empty(n, dtype=float)
-            for s_val, cl in zip(signs, uniq_cl):
-                s_vec[cl_arr == cl] = s_val
-            # One-step score bootstrap around beta
-            score_b = X_des.T @ (w_spatial * psi * s_vec)
-            boot_betas[b_i] = bread_inv @ score_b
+        uniq_cl = list(dict.fromkeys(cl_use.tolist()))
+        G = len(uniq_cl)
+        webb_vals = np.array([-math.sqrt(1.5), -1.0, -math.sqrt(0.5), math.sqrt(0.5), 1.0, math.sqrt(1.5)])
+        weight_pool = webb_vals if G < 12 else np.array([-1.0, 1.0])
         wild_p = []
         for j in range(p):
-            p_wb = float((1 + np.sum(np.abs(boot_betas[:, j]) >= abs(beta[j]))) / (n_wild_boot + 1))
-            wild_p.append(LiftedValue.observed(p_wb))
+            if t_lifted[j].is_missing:
+                wild_p.append(LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY))
+                continue
+            t_obs = abs(float(t_lifted[j].value))
+            # Restricted fit imposing beta_j = 0
+            keep_cols = [c for c in range(p) if c != j]
+            if keep_cols:
+                Xr = X_des[:, keep_cols]
+                br = np.linalg.lstsq(Xr * np.sqrt(w_eff)[:, None], y_use * np.sqrt(w_eff), rcond=None)[0]
+                yhat_r = Xr @ br
+                er = y_use - yhat_r
+            else:
+                yhat_r = np.zeros(n, dtype=float)
+                er = y_use.copy()
 
-    moran_res = morans_i_residuals(
-        coords, resid, section_ids=(section_ids if section_ids is not None else cluster_ids), n_perm=99, seed=seed
-    )
+            B_w = X_des.T @ (X_des * w_eff[:, None])
+            B_w_inv = np.linalg.inv(B_w)
+            t_boot = np.empty(n_wild_boot, dtype=float)
+            for b_i in range(n_wild_boot):
+                w_cl = rng.choice(weight_pool, size=G)
+                w_vec = np.empty(n, dtype=float)
+                for wv, cl in zip(w_cl, uniq_cl):
+                    w_vec[cl_use == cl] = wv
+                y_star = yhat_r + er * w_vec
+                b_star = B_w_inv @ (X_des.T @ (w_eff * y_star))
+                r_star = y_star - X_des @ b_star
+                # Studentized cluster variance for bootstrap-t
+                meat_b = 0.0
+                for cl in uniq_cl:
+                    idx = np.flatnonzero(cl_use == cl)
+                    u_b = X_des[idx].T @ (w_eff[idx] * r_star[idx])
+                    meat_b += float((B_w_inv[j] @ u_b) ** 2)
+                se_b = math.sqrt(max(meat_b * (G / max(G - 1, 1)), 1e-18))
+                t_boot[b_i] = abs(float(b_star[j]) / se_b)
+            wild_p.append(LiftedValue.observed(float((1 + np.sum(t_boot >= t_obs)) / (n_wild_boot + 1))))
+
+    moran_res = morans_i_residuals(coords_use, resid, section_ids=sec_use, n_perm=99, seed=seed)
 
     rubric = DocumentaryRubric(
-        observed_metric=f"n={n},p={p},kish={kish_lv.value if not kish_lv.is_missing else 'NA'}",
-        basis_id="M1.HV@v3",
-        refusal_id="M1.R1@v3",
+        observed_metric=f"n_used={n}/{n_total},p={p},cr2_low_eig={cr2_low_eig_flag}",
+        basis_id="M1.HV@v4",
+        refusal_id="M1.R1@v4",
         separation_token=non_transfer_token("M1", inf_unit),
     )
 
     return {
         "theta_hv": beta,
         "se_hv": se_lifted,
-        "t_hv": z_lifted,
+        "t_hv": t_lifted,
         "p_hv": p_lifted,
-        "p_wild_boot": wild_p,
-        "df_t": df_t,
+        "p_wild_boot_t": wild_p,
+        "df_bm": df_bm,
+        "n_used": n,
         "delta": delta_huber,
         "sigma_mad": sigma_mad,
         "converged": converged,
         "singular_hessian": singular_flag,
+        "cr2_low_eig_flag": cr2_low_eig_flag,
         "n_iter": n_iter,
         "kish_efficiency": kish_lv,
         "edge_to_interior_weight_ratio": e2i_lv,
@@ -540,21 +599,88 @@ def huber_l1000_reversal(
     disease_signs_by_gene: Mapping[str, float],
     delta: float = DELTA_L1000,
     background_z: Optional[Sequence[float]] = None,
-    min_coverage: float = 0.0,
-    min_n_obs: int = 1,
+    compound_null_profiles: Optional[Sequence[Mapping[str, Any]]] = None,
+    min_coverage: float = 0.50,
+    min_n_obs: int = 5,
     n_perm: int = 2000,
     seed: int = 0,
+    estimand: str = "sign_collapsed",
 ) -> Dict[str, Any]:
-    """Gene-ID-aligned Huber L1000 reversal score with true-sign one-sided permutation null (fixes S2/S3).
+    """Gene-ID-aligned Huber L1000 reversal (negative = reversal, delta=2.0).
 
-    Negative `score_hv` indicates transcriptional reversal of the disease signature.
+    Primary null: CMap-style `compound_null_profiles` (preserves gene-gene co-regulation!).
+    Fallback null: without-replacement sampling from `background_z` (non-signature genes).
     """
+    if estimand not in ("sign_collapsed", "enter_core_adr003"):
+        raise ValueError(f"Unsupported estimand {estimand!r}; expected 'sign_collapsed' or 'enter_core_adr003'.")
+    if estimand == "enter_core_adr003":
+        from enter_core.perturbation import score_l1000_reversal as _ec_l1000
+
+        clean_sig: Dict[str, float] = {}
+        for g, v in disease_signs_by_gene.items():
+            if v is not None and not isinstance(v, bool):
+                fv = float(v)
+                if math.isfinite(fv) and fv != 0.0:
+                    clean_sig[g] = fv
+        clean_drug: Dict[str, float] = {}
+        for g, v in z_drug_by_gene.items():
+            lv = LiftedValue.coerce(v)
+            if not lv.is_missing and lv.value is not None:
+                clean_drug[g] = float(lv.value)
+        bg_list = None
+        if compound_null_profiles is not None:
+            bg_list = []
+            for prof in compound_null_profiles:
+                p_clean: Dict[str, float] = {}
+                for g, v in prof.items():
+                    lv = LiftedValue.coerce(v)
+                    if not lv.is_missing and lv.value is not None:
+                        p_clean[g] = float(lv.value)
+                bg_list.append(p_clean)
+        ec_res = _ec_l1000(
+            clean_sig,
+            clean_drug,
+            background_compounds=bg_list,
+            delta=delta,
+            min_n_obs=min_n_obs,
+            min_coverage=min_coverage,
+            rng=np.random.default_rng(seed),
+            n_gene_perm=n_perm,
+        )
+        ec_out = ec_res.value
+        score_lv = (
+            LiftedValue.missing(MissingReason.LOW_COVERAGE)
+            if ec_out.score.is_missing
+            else LiftedValue.observed(ec_out.score.unwrap())
+        )
+        p_lv = (
+            LiftedValue.observed(ec_out.p_compound_null.p)
+            if ec_out.p_compound_null is not None
+            else (
+                LiftedValue.observed(ec_out.p_gene_vif_null.p)
+                if ec_out.p_gene_vif_null is not None
+                else LiftedValue.missing(MissingReason.LOW_COVERAGE)
+            )
+        )
+        return {
+            "score_hv": score_lv,
+            "p_perm": p_lv,
+            "null_type": "COMPOUND_NULL" if ec_out.p_compound_null is not None else "GENE_VIF_NULL",
+            "coverage": LiftedValue.observed(ec_out.coverage),
+            "n_obs": ec_out.n_aligned,
+            "n_eligible": ec_out.n_signature,
+            "delta": ec_out.delta,
+            "estimand": "enter_core_adr003",
+            "sign_convention": ec_out.sign_convention.value,
+            "enter_core_result": ec_res,
+        }
     n_eligible = 0
     n_unsigned_excluded = 0
     n_sign_missing = 0
     n_missing = 0
     obs_signed: List[float] = []
     obs_signs: List[float] = []
+    obs_genes: List[str] = []
 
     for gene, raw_sgn in disease_signs_by_gene.items():
         if raw_sgn is None or isinstance(raw_sgn, bool):
@@ -580,14 +706,15 @@ def huber_l1000_reversal(
         assert z_lv.value is not None
         obs_signed.append(float(np.clip(s_unit * z_lv.value, -delta, delta)))
         obs_signs.append(s_unit)
+        obs_genes.append(gene)
 
     n_obs = len(obs_signed)
     if n_eligible == 0:
-        cov_lv = LiftedValue.missing(MissingReason.MISSING_INSTRUMENT)
         return {
             "score_hv": LiftedValue.missing(MissingReason.MISSING_INSTRUMENT),
             "p_perm": LiftedValue.missing(MissingReason.MISSING_INSTRUMENT),
-            "coverage": cov_lv,
+            "null_type": "NONE",
+            "coverage": LiftedValue.missing(MissingReason.MISSING_INSTRUMENT),
             "n_obs": 0,
             "n_eligible": 0,
             "n_unsigned_excluded": n_unsigned_excluded,
@@ -604,6 +731,7 @@ def huber_l1000_reversal(
         return {
             "score_hv": LiftedValue.missing(reason),
             "p_perm": LiftedValue.missing(reason),
+            "null_type": "NONE",
             "coverage": cov_lv,
             "n_obs": n_obs,
             "n_eligible": n_eligible,
@@ -617,27 +745,49 @@ def huber_l1000_reversal(
     score_val = float(np.mean(obs_signed))
     score_lv = LiftedValue.observed(score_val)
 
-    if background_z is None:
-        p_perm_lv = LiftedValue.missing(MissingReason.MISSING_INSTRUMENT)
-    else:
+    if compound_null_profiles is not None and len(compound_null_profiles) > 0:
+        # Primary CMap-style compound-library null (preserves signature gene-gene correlation)
+        comp_scores = []
+        for prof in compound_null_profiles:
+            vals = []
+            for g, s_unit in zip(obs_genes, obs_signs):
+                lv = LiftedValue.coerce(prof.get(g))
+                if not lv.is_missing:
+                    assert lv.value is not None
+                    vals.append(float(np.clip(s_unit * lv.value, -delta, delta)))
+            if len(vals) >= min_n_obs:
+                comp_scores.append(float(np.mean(vals)))
+        if comp_scores:
+            arr = np.asarray(comp_scores, dtype=float)
+            p_perm_lv = LiftedValue.observed(float((1 + np.sum(arr <= score_val)) / (len(arr) + 1)))
+            null_type = "compound_library_empirical"
+        else:
+            p_perm_lv = LiftedValue.missing(MissingReason.LOW_COVERAGE)
+            null_type = "compound_library_insufficient"
+    elif background_z is not None:
         bg = np.asarray(background_z, dtype=float)
         bg = bg[np.isfinite(bg)]
         if len(bg) < n_obs:
             p_perm_lv = LiftedValue.missing(MissingReason.LOW_COVERAGE)
+            null_type = "gene_background_insufficient"
         else:
             rng = np.random.default_rng(seed)
             signs_arr = np.asarray(obs_signs, dtype=float)
-            # Vectorized one-sided reversal null using the observed signature's actual sign composition
-            idx = rng.integers(0, len(bg), size=(n_perm, n_obs))
-            null_clipped = np.clip(bg[idx] * signs_arr[None, :], -delta, delta)
-            null_scores = np.mean(null_clipped, axis=1)
-            # One-sided test for reversal (more negative or equal)
-            p_val = float((1 + np.sum(null_scores <= score_val)) / (n_perm + 1))
-            p_perm_lv = LiftedValue.observed(p_val)
+            # Without-replacement gene draws
+            null_scores = np.empty(n_perm, dtype=float)
+            for b in range(n_perm):
+                draw = rng.choice(bg, size=n_obs, replace=False)
+                null_scores[b] = float(np.mean(np.clip(draw * signs_arr, -delta, delta)))
+            p_perm_lv = LiftedValue.observed(float((1 + np.sum(null_scores <= score_val)) / (n_perm + 1)))
+            null_type = "gene_background_without_replacement"
+    else:
+        p_perm_lv = LiftedValue.missing(MissingReason.MISSING_INSTRUMENT)
+        null_type = "NONE"
 
     return {
         "score_hv": score_lv,
         "p_perm": p_perm_lv,
+        "null_type": null_type,
         "coverage": cov_lv,
         "n_obs": n_obs,
         "n_eligible": n_eligible,

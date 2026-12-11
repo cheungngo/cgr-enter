@@ -1,0 +1,71 @@
+{
+  "m1_spatial": {
+    "cluster_null_type1": {
+      "G=12": {
+        "cr2_bm_type1": 0.05,
+        "median_df_bm": 4.51,
+        "n_reps": 200,
+        "naive_ols_type1": 0.51,
+        "wild_boot_type1": 0.02
+      },
+      "G=6": {
+        "cr2_bm_type1": 0.045,
+        "median_df_bm": 2.01,
+        "n_reps": 200,
+        "naive_ols_type1": 0.535,
+        "wild_boot_type1": 0.04
+      }
+    },
+    "irregular_density_area_estimand": {
+      "n_reps": 60,
+      "true_area_slope": 1.11,
+      "unweighted_ols_mean": 0.5017,
+      "voronoi_weighted_mean": 0.9902
+    },
+    "voronoi_5000_kish_efficiency": 0.8063,
+    "voronoi_5000_spots_sec": 0.254
+  },
+  "m2_meta_acat": {
+    "acat_type1_005": 0.05757,
+    "acat_type1_1e4": 0.0001,
+    "acat_z50_log10p": -544.19,
+    "analytic_sigma_type1_005": 0.05125,
+    "analytic_sigma_type1_1e4": 9e-05,
+    "besag_clifford_500n_2000e_100draws_sec": 0.6689,
+    "frame_perturbed_stouffer": {
+      "eps=0.05": {
+        "fps_empirical_type1_alpha005": 0.05125,
+        "true_op_norm_diff": 0.1843
+      },
+      "eps=0.15": {
+        "fps_empirical_type1_alpha005": 0.05125,
+        "true_op_norm_diff": 0.5529
+      },
+      "eps=0.3": {
+        "fps_empirical_type1_alpha005": 0.05125,
+        "true_op_norm_diff": 1.1059
+      }
+    },
+    "n_mc": 100000,
+    "naive_stouffer_type1_005": 0.36402,
+    "naive_stouffer_type1_1e4": 0.07362
+  },
+  "m4_geometry": {
+    "n_reps": 60,
+    "null_a_median_p": 0.7228,
+    "null_a_type1_alpha005": 0.0167
+  },
+  "m5_hierarchical": {
+    "ARBITRARY": {
+      "empirical_target_fdr": 0.0116,
+      "empirical_target_power": 0.8392,
+      "n_reps": 300
+    },
+    "PRDS": {
+      "empirical_target_fdr": 0.0347,
+      "empirical_target_power": 0.8983,
+      "n_reps": 300
+    }
+  },
+  "version": "4.0.0"
+}

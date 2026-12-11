@@ -1,9 +1,9 @@
-# Canonical cache & ontology registry for cgr_enter v3.0.0
+# Canonical cache & ontology registry for cgr_enter v4.0.0
 # Paths are strictly relative to root_anchor (00_Studies).
 # Live Google Drive audit paths are isolated from tests/fixtures/.
 
 study_id: "CGR_V2_ENTER_PROGRAM"
-version: "3.0.0"
+version: "4.0.0"
 root_anchor: "00_Studies"
 lockfile: "cache_manifest.lock.json"
 sidecar_cache: ".cgr_hash_cache.json"

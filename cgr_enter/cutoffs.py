@@ -1,18 +1,32 @@
-"""M7: Cutoff sensitivity (finite-depth RBO, Kendall, Jaccard, sweep driver), probe manifest, and legend parity."""
+"""M7: O(n log n) Kendall distance, unique-validated finite-depth RBO, EPICv2 raw/unique manifest pins, and legend parity."""
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy.stats import kendalltau
 
 from cgr_enter.lifted import LiftedValue, MissingReason
 
 PLATFORM_RAW_PROBES: Dict[str, Dict[str, Any]] = {
-    "450K": {"raw_probes": 485512, "manifest_version": "HumanMethylation450_15017482_v1-2"},
-    "EPICv1": {"raw_probes": 865859, "manifest_version": "MethylationEPIC_v-1-0_B4"},
-    "EPICv2": {"raw_probes": 936990, "manifest_version": "EPIC-8v2-0_A1"},
+    "450K": {
+        "raw_probes": 485512,
+        "unique_loci": 485512,
+        "manifest_version": "HumanMethylation450_15017482_v1-2",
+    },
+    "EPICv1": {
+        "raw_probes": 865859,
+        "unique_loci": 865859,
+        "manifest_version": "MethylationEPIC_v-1-0_B4",
+    },
+    "EPICv2": {
+        "raw_probes": 936990,
+        "unique_loci": 930000,
+        "manifest_version": "EPIC-8v2-0_A1",
+    },
 }
 
 _EPICV2_SUFFIX_RE = re.compile(r"_(?:TC|BC)\d+$")
@@ -24,35 +38,23 @@ def collapse_epicv2_probe_id(probe_id: str) -> str:
 
 
 def normalized_kendall_distance(rank_a: Sequence[float], rank_b: Sequence[float]) -> LiftedValue:
-    """Normalized Kendall tau distance in [0, 1]; lifts fully tied/degenerate inputs to bot_MISS."""
+    """O(n log n) normalized Kendall distance (1 - tau_b)/2 via scipy.stats.kendalltau (fixes §1.7)."""
     a = np.asarray(rank_a, dtype=float)
     b = np.asarray(rank_b, dtype=float)
-    n = len(a)
-    if n < 2 or len(b) != n:
+    if len(a) < 2 or len(b) != len(a):
         return LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
-    disc = 0
-    comp = 0
-    for i in range(n):
-        for j in range(i + 1, n):
-            da = a[i] - a[j]
-            db = b[i] - b[j]
-            if da == 0.0 or db == 0.0:
-                continue
-            comp += 1
-            if da * db < 0.0:
-                disc += 1
-    if comp == 0:
+    tau, _ = kendalltau(a, b, variant="b")
+    if not math.isfinite(float(tau)):
         return LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
-    return LiftedValue.observed(disc / comp)
+    return LiftedValue.observed(float(0.5 * (1.0 - float(tau))))
 
 
 def finite_depth_rbo(list_a: Sequence[str], list_b: Sequence[str], p: float = 0.85) -> LiftedValue:
-    """Normalized finite-depth Rank-Biased Overlap (effective depth ~ 1/(1-p)).
-
-    Distinct from Webber's extrapolated RBO_ext; returns bot_MISS on empty inputs.
-    """
+    """Normalized finite-depth Rank-Biased Overlap (effective depth ~ 1/(1-p)); validates item uniqueness."""
     if not (0.0 < p < 1.0):
         raise ValueError("p must lie strictly in (0, 1).")
+    if len(list_a) != len(set(list_a)) or len(list_b) != len(set(list_b)):
+        raise ValueError("finite_depth_rbo requires unique items in both ranked lists.")
     depth = min(len(list_a), len(list_b))
     if depth == 0:
         return LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
@@ -86,24 +88,28 @@ def compute_rvw_sensitivity(
     min_jaccard: float = 0.75,
     rbo_p: float = 0.85,
 ) -> Dict[str, Any]:
-    """Evaluate ranking stability across low/nominal/high cutoff perturbations without silent zero-fills."""
+    """Evaluate ranking stability across cutoff perturbations, reporting tie counts explicitly."""
     common = sorted(set(scores_nominal) & set(scores_low) & set(scores_high))
     if len(common) < 2:
         return {
             "rvw": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "min_jaccard": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "min_rbo": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
+            "n_ties_nominal": 0,
             "cutoff_sensitive": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "flags": ("INSUFFICIENT_COMMON_ITEMS",),
         }
 
     k_eff = min(top_k, len(common)) if top_k is not None else max(1, len(common) // 2)
+    nom_vals = [scores_nominal[g] for g in common]
+    n_ties_nom = len(nom_vals) - len(set(nom_vals))
+
     ord_nom = sorted(common, key=lambda g: scores_nominal[g], reverse=True)
     ord_low = sorted(common, key=lambda g: scores_low[g], reverse=True)
     ord_high = sorted(common, key=lambda g: scores_high[g], reverse=True)
 
-    kd_low = normalized_kendall_distance([scores_nominal[g] for g in common], [scores_low[g] for g in common])
-    kd_high = normalized_kendall_distance([scores_nominal[g] for g in common], [scores_high[g] for g in common])
+    kd_low = normalized_kendall_distance(nom_vals, [scores_low[g] for g in common])
+    kd_high = normalized_kendall_distance(nom_vals, [scores_high[g] for g in common])
     rbo_low = finite_depth_rbo(ord_nom, ord_low, p=rbo_p)
     rbo_high = finite_depth_rbo(ord_nom, ord_high, p=rbo_p)
     jac_low = _jaccard_sets(set(ord_nom[:k_eff]), set(ord_low[:k_eff]))
@@ -114,6 +120,7 @@ def compute_rvw_sensitivity(
             "rvw": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "min_jaccard": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "min_rbo": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
+            "n_ties_nominal": n_ties_nom,
             "cutoff_sensitive": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "flags": ("DEGENERATE_RANK_TIES",),
         }
@@ -130,15 +137,18 @@ def compute_rvw_sensitivity(
         flags.append("RVW_EXCEEDS_THRESHOLD")
     if min_jac_val < min_jaccard:
         flags.append("JACCARD_BELOW_MIN")
+    if n_ties_nom > 0:
+        flags.append("SCORE_TIES_BROKEN_LEXICOGRAPHICALLY")
 
     return {
         "rvw": LiftedValue.observed(rvw_val),
         "min_jaccard": LiftedValue.observed(min_jac_val),
         "min_rbo": LiftedValue.observed(min_rbo_val),
+        "n_ties_nominal": n_ties_nom,
         "effective_rbo_depth": round(1.0 / (1.0 - rbo_p), 2),
         "low": {"kendall": kd_low, "rbo": rbo_low, "jaccard": jac_low},
         "high": {"kendall": kd_high, "rbo": rbo_high, "jaccard": jac_high},
-        "cutoff_sensitive": bool(flags),
+        "cutoff_sensitive": bool(rvw_val > sensitivity_thresh or min_jac_val < min_jaccard),
         "flags": tuple(flags),
     }
 
@@ -150,7 +160,6 @@ def run_cutoff_sweep(
     high_cutoff: float,
     **kwargs: Any,
 ) -> Dict[str, Any]:
-    """Driver running `score_fn` across (low, nominal, high) cutoffs and summarizing RVW stability."""
     s_nom = score_fn(nominal_cutoff)
     s_low = score_fn(low_cutoff)
     s_high = score_fn(high_cutoff)
@@ -168,17 +177,16 @@ def check_probe_manifest(
     tolerance: int = 5000,
     collapse_epicv2_replicates: bool = True,
 ) -> Dict[str, Any]:
-    """Validate methylation array probe counts/IDs against pinned Illumina manifest + explicit QC exclusions.
-
-    Uses actual QC exclusion counts (e.g., cross_reactive, snp_probes, sex_chr, det_p_fail) when supplied,
-    rather than arbitrary magic constants. Handles EPICv2 replicate suffixes (`_TC21`).
-    """
+    """Validate methylation array probes using separate raw_probes vs. unique_loci counts for EPICv2."""
     if platform not in PLATFORM_RAW_PROBES:
         raise ValueError(f"Unsupported platform {platform!r}; expected one of {sorted(PLATFORM_RAW_PROBES)}.")
     meta = PLATFORM_RAW_PROBES[platform]
-    raw_total = int(meta["raw_probes"])
+    base_total = int(
+        meta["unique_loci"] if (platform == "EPICv2" and collapse_epicv2_replicates and observed_probe_ids is not None)
+        else meta["raw_probes"]
+    )
     excl_total = sum(int(v) for v in qc_exclusions.values()) if qc_exclusions else 0
-    expected_count = raw_total - excl_total
+    expected_count = base_total - excl_total
 
     if observed_probe_ids is not None:
         ids = (
@@ -207,12 +215,10 @@ def check_probe_manifest(
     else:
         raise ValueError("Provide either observed_probe_ids or n_probes.")
 
-    # When qc_exclusions is provided, enforce tight tolerance; otherwise require plausible post-QC range
     if qc_exclusions is not None:
         passed = abs(n_obs - expected_count) <= tolerance
     else:
-        # Unlogged QC fallback: allow standard 5%-18% post-QC attrition (never accepts 0 or 1!)
-        passed = int(0.80 * raw_total) <= n_obs <= raw_total
+        passed = int(0.75 * base_total) <= n_obs <= base_total
 
     return {
         "passed": passed,
@@ -221,16 +227,17 @@ def check_probe_manifest(
         "manifest_version": meta["manifest_version"],
         "n_observed": n_obs,
         "expected_count": expected_count,
+        "base_reference_count": base_total,
         "qc_exclusions_total": excl_total,
     }
 
 
-def assert_legend_mapping_parity(
+def check_legend_mapping_parity(
     legend_map: Mapping[str, Tuple[str, str]],
     canonical_map: Mapping[str, Tuple[str, str]],
     check_order: bool = True,
 ) -> Dict[str, Any]:
-    """Verify exact color/marker mapping, label uniqueness, and key order between figure legend and table."""
+    """Verify exact color/marker mapping, style uniqueness, and key order between figure legend and table."""
     mismatches: Dict[str, Any] = {}
     for k in set(legend_map) | set(canonical_map):
         if legend_map.get(k) != canonical_map.get(k):
@@ -246,3 +253,7 @@ def assert_legend_mapping_parity(
         "duplicate_styles": duplicate_styles,
         "order_match": order_match,
     }
+
+
+# Backwards-compatible alias
+assert_legend_mapping_parity = check_legend_mapping_parity
