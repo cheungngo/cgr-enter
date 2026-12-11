@@ -34,6 +34,8 @@ def bonferroni_family_p(pvals: Sequence[float]) -> float:
 
 def bh_reject_mask(pvals: Sequence[float], q: float) -> np.ndarray:
     p = np.asarray(pvals, dtype=float)
+    if np.any(~np.isfinite(p)) or np.any((p < 0.0) | (p > 1.0)):
+        raise ValueError('bh_reject_mask requires all p-values to be finite and in [0, 1].')
     m = len(p)
     if m == 0 or q <= 0.0:
         return np.zeros(m, dtype=bool)

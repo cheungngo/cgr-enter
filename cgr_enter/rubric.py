@@ -1,4 +1,4 @@
-"""Compact versioned documentary rubric registry for cgr_enter v4.0.0.
+"""Compact versioned documentary rubric registry for cgr_enter v5.1.0.
 
 DocumentaryRubric validates basis_id and refusal_id against RUBRIC_REGISTRY in __post_init__.
 """
@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict
 
-RUBRIC_VERSION = "v4.0.0"
+RUBRIC_VERSION = "5.1.0"
 
 RUBRIC_REGISTRY: Dict[str, str] = {
     "M1.HV@v4": "Per-section ordered tissue-clipped Voronoi + LAD-Huber IRLS with symmetric CR2/Bell-McCaffrey df.",

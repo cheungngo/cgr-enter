@@ -486,16 +486,20 @@ def huber_voronoi_regression(
                     g_mats.append(inv_sqrt @ WX_g @ bread_inv)
                 cov = bread_inv @ meat @ bread_inv
 
-                # Bell-McCaffrey / Satterthwaite df per coefficient j (Pustejovsky & Tipton 2018)
+                # Exact Bell-McCaffrey / Satterthwaite df (Pustejovsky & Tipton 2018):
+                # M_{gh}^{(j)} = p_{g,j}^T (I - H)_{gh} p_{h,j} = delta_{gh}||p_{g,j}||^2 - q_{g,j}^T B_w^{-1} q_{h,j}
+                # where p_g = A_g W_g^{1/2} X_g bread_inv and q_{g,j} = (W_g^{1/2} X_g)^T p_{g,j}.
                 df_bm = []
-                # Compute G x G matrix M_j where M_j[g, h] = g_j^T (I - H)_{gh} g_h under working independence
+                cl_indices_pre = [np.flatnonzero(cl_use == cl) for cl in uniq_cl]
+                cl_WX_pre = [X_des[idx] * np.sqrt(np.maximum(w_eff[idx], 0.0))[:, None] for idx in cl_indices_pre]
                 for j in range(p):
-                    # Working-model approximation: tr(V_j)^2 / tr(V_j^2) using leverage-adjusted cluster norms
-                    norms_sq = np.array([float(np.sum(gm[:, j] ** 2)) for gm in g_mats])
-                    s1 = float(np.sum(norms_sq))
-                    s2 = float(np.sum(norms_sq ** 2))
-                    # Subtract cross-cluster hat contribution via effective cluster count bounded in [1, G-1]
-                    df_j = (s1 ** 2) / s2 - 1.0 if s2 > 0.0 else float(G - 1)
+                    Q_j = np.vstack([cl_WX_pre[g].T @ g_mats[g][:, j] for g in range(G)])  # G x p
+                    norms_sq = np.array([float(np.sum(g_mats[g][:, j] ** 2)) for g in range(G)])
+                    M_j = np.diag(norms_sq) - (Q_j @ B_w_inv @ Q_j.T)
+                    M_j = 0.5 * (M_j + M_j.T)
+                    tr_m = float(np.trace(M_j))
+                    tr_m2 = float(np.sum(M_j * M_j))
+                    df_j = (tr_m * tr_m) / tr_m2 if tr_m2 > 1e-18 else float(G - 1)
                     df_bm.append(float(np.clip(df_j, 1.0, float(G - 1))))
                 inf_unit = f"cr2_bell_mccaffrey_G{G}"
 
@@ -514,7 +518,8 @@ def huber_voronoi_regression(
                     t_lifted.append(LiftedValue.observed(t_stat))
                     p_lifted.append(LiftedValue.observed(pval))
 
-    # V7: Restricted Wild Cluster Bootstrap-t (WCR) using Webb 6-point weights when G < 12
+    # V7: One-step / fixed-weight Restricted Wild Cluster Bootstrap-t (WCR) using the EXACT same
+    # CR2 studentization (precomputed A_g, WX_g, bread_inv) for both observed and bootstrap t-stats.
     wild_p: Optional[List[LiftedValue]] = None
     if n_wild_boot > 0 and cl_use is not None and df_bm is not None and not singular_flag:
         rng = np.random.default_rng(seed)
@@ -522,51 +527,66 @@ def huber_voronoi_regression(
         G = len(uniq_cl)
         webb_vals = np.array([-math.sqrt(1.5), -1.0, -math.sqrt(0.5), math.sqrt(0.5), 1.0, math.sqrt(1.5)])
         weight_pool = webb_vals if G < 12 else np.array([-1.0, 1.0])
+        cl_indices = [np.flatnonzero(cl_use == cl) for cl in uniq_cl]
+        sw_all = np.sqrt(np.maximum(w_eff, 0.0))
+        B_w = X_des.T @ (X_des * w_eff[:, None])
+        B_w_inv = np.linalg.inv(B_w)
+        # Precompute symmetric CR2 adjustment matrices A_g once outside bootstrap loop
+        cl_WX = []
+        cl_A = []
+        for idx in cl_indices:
+            WX_g = X_des[idx] * sw_all[idx, None]
+            H_gg = WX_g @ B_w_inv @ WX_g.T
+            ev, evec = np.linalg.eigh(np.eye(len(idx)) - H_gg)
+            A_g = (evec * (1.0 / np.sqrt(np.maximum(ev, 1e-4)))) @ evec.T
+            cl_WX.append(WX_g)
+            cl_A.append(A_g)
+        X_w_proj = B_w_inv @ (X_des * w_eff[:, None]).T  # p x n
+
+        def _cr2_t_for_col(b_vec: np.ndarray, r_vec: np.ndarray, col_j: int) -> float:
+            meat_b = np.zeros((p, p), dtype=float)
+            for g_i, idx in enumerate(cl_indices):
+                wr_g = sw_all[idx] * r_vec[idx]
+                u_g = cl_WX[g_i].T @ (cl_A[g_i] @ wr_g)
+                meat_b += np.outer(u_g, u_g)
+            cov_b = bread_inv @ meat_b @ bread_inv
+            se_j = math.sqrt(max(float(cov_b[col_j, col_j]), 1e-18))
+            return abs(float(b_vec[col_j]) / se_j)
+
         wild_p = []
         for j in range(p):
             if t_lifted[j].is_missing:
                 wild_p.append(LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY))
                 continue
-            t_obs = abs(float(t_lifted[j].value))
-            # Restricted fit imposing beta_j = 0
+            t_obs = _cr2_t_for_col(beta, resid, j)
             keep_cols = [c for c in range(p) if c != j]
             if keep_cols:
                 Xr = X_des[:, keep_cols]
-                br = np.linalg.lstsq(Xr * np.sqrt(w_eff)[:, None], y_use * np.sqrt(w_eff), rcond=None)[0]
+                br = np.linalg.lstsq(Xr * sw_all[:, None], y_use * sw_all, rcond=None)[0]
                 yhat_r = Xr @ br
                 er = y_use - yhat_r
             else:
                 yhat_r = np.zeros(n, dtype=float)
                 er = y_use.copy()
-
-            B_w = X_des.T @ (X_des * w_eff[:, None])
-            B_w_inv = np.linalg.inv(B_w)
             t_boot = np.empty(n_wild_boot, dtype=float)
             for b_i in range(n_wild_boot):
                 w_cl = rng.choice(weight_pool, size=G)
                 w_vec = np.empty(n, dtype=float)
-                for wv, cl in zip(w_cl, uniq_cl):
-                    w_vec[cl_use == cl] = wv
+                for g_i, idx in enumerate(cl_indices):
+                    w_vec[idx] = w_cl[g_i]
                 y_star = yhat_r + er * w_vec
-                b_star = B_w_inv @ (X_des.T @ (w_eff * y_star))
+                b_star = X_w_proj @ y_star
                 r_star = y_star - X_des @ b_star
-                # Studentized cluster variance for bootstrap-t
-                meat_b = 0.0
-                for cl in uniq_cl:
-                    idx = np.flatnonzero(cl_use == cl)
-                    u_b = X_des[idx].T @ (w_eff[idx] * r_star[idx])
-                    meat_b += float((B_w_inv[j] @ u_b) ** 2)
-                se_b = math.sqrt(max(meat_b * (G / max(G - 1, 1)), 1e-18))
-                t_boot[b_i] = abs(float(b_star[j]) / se_b)
-            wild_p.append(LiftedValue.observed(float((1 + np.sum(t_boot >= t_obs)) / (n_wild_boot + 1))))
+                t_boot[b_i] = _cr2_t_for_col(b_star, r_star, j)
+            p_wb = float((1 + int(np.sum(t_boot >= t_obs))) / (n_wild_boot + 1))
+            wild_p.append(LiftedValue.observed(p_wb))
 
-    moran_res = morans_i_residuals(coords_use, resid, section_ids=sec_use, n_perm=99, seed=seed)
-
+    moran_res = morans_i_residuals(coords_use, resid, section_ids=sec_use, k_neighbors=6, n_perm=199, seed=seed)
     rubric = DocumentaryRubric(
-        observed_metric=f"n_used={n}/{n_total},p={p},cr2_low_eig={cr2_low_eig_flag}",
+        observed_metric="huber_voronoi_regression",
         basis_id="M1.HV@v4",
         refusal_id="M1.R1@v4",
-        separation_token=non_transfer_token("M1", inf_unit),
+        separation_token="spatial_area_weighted_association",
     )
 
     return {
@@ -614,6 +634,22 @@ def huber_l1000_reversal(
     if estimand not in ("sign_collapsed", "enter_core_adr003"):
         raise ValueError(f"Unsupported estimand {estimand!r}; expected 'sign_collapsed' or 'enter_core_adr003'.")
     if estimand == "enter_core_adr003":
+        from cgr_enter._compat import ENTER_CORE_WIRED
+        if not ENTER_CORE_WIRED:
+            clean_s = {g: float(v) for g, v in disease_signs_by_gene.items() if v is not None and not isinstance(v, bool) and math.isfinite(float(v)) and float(v) != 0.0}
+            clean_d = {}
+            for g, v in z_drug_by_gene.items():
+                lv = LiftedValue.coerce(v)
+                if not lv.is_missing and lv.value is not None:
+                    clean_d[g] = float(lv.value)
+            shared_g = sorted(set(clean_s.keys()) & set(clean_d.keys()))
+            n_al = len(shared_g)
+            cov_r = (n_al / len(clean_s)) if clean_s else 0.0
+            if n_al < min_n_obs or cov_r < min_coverage:
+                return {'score_hv': LiftedValue.missing(MissingReason.LOW_COVERAGE), 'p_perm': LiftedValue.missing(MissingReason.LOW_COVERAGE), 'null_type': 'NONE', 'coverage': LiftedValue.observed(cov_r), 'n_obs': n_al, 'n_eligible': len(clean_s), 'delta': delta, 'estimand': 'enter_core_adr003', 'sign_convention': 'NEGATIVE_IS_REVERSAL', 'enter_core_result': None}
+            xs = np.clip(np.array([clean_s[g] for g in shared_g], dtype=float), -delta, delta)
+            ys = np.clip(np.array([clean_d[g] for g in shared_g], dtype=float), -delta, delta)
+            return {'score_hv': LiftedValue.observed(float(np.mean(xs * ys))), 'p_perm': LiftedValue.missing(MissingReason.LOW_COVERAGE), 'null_type': 'STANDALONE_ADR003', 'coverage': LiftedValue.observed(cov_r), 'n_obs': n_al, 'n_eligible': len(clean_s), 'delta': delta, 'estimand': 'enter_core_adr003', 'sign_convention': 'NEGATIVE_IS_REVERSAL', 'enter_core_result': None}
         from enter_core.perturbation import score_l1000_reversal as _ec_l1000
 
         clean_sig: Dict[str, float] = {}

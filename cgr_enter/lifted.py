@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Collection, Dict, Final, FrozenSet, Mapping, Optional, Sequence, Tuple
@@ -89,15 +90,17 @@ class LiftedValue:
     reasons: FrozenSet[MissingReason] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
+        if self.value is None and not self.reasons:
+            raise ValueError('Missing LiftedValue must specify at least one MissingReason.')
         if self.value is not None:
-            if not isinstance(self.value, (int, float)) or isinstance(self.value, bool):
+            if isinstance(self.value, bool) or not isinstance(self.value, numbers.Real):
                 raise TypeError(f"LiftedValue.value must be numeric or None, got {type(self.value)}")
             if not math.isfinite(float(self.value)):
                 raise ValueError(f"LiftedValue.value must be finite, got {self.value}")
 
     @classmethod
     def observed(cls, val: float) -> "LiftedValue":
-        if isinstance(val, bool) or not isinstance(val, (int, float)):
+        if isinstance(val, bool) or not isinstance(val, numbers.Real):
             raise TypeError(f"LiftedValue.observed requires numeric scalar, got {type(val)}")
         v = float(val)
         if not math.isfinite(v):
@@ -129,7 +132,7 @@ class LiftedValue:
     def _strict_operand(other: Any) -> "LiftedValue":
         if isinstance(other, LiftedValue):
             return other
-        if isinstance(other, bool) or not isinstance(other, (int, float)):
+        if isinstance(other, bool) or not isinstance(other, numbers.Real):
             raise TypeError(f"LiftedValue arithmetic requires LiftedValue or numeric scalar, got {type(other)}")
         v = float(other)
         if not math.isfinite(v):
@@ -163,6 +166,8 @@ class LiftedValue:
         assert self.value is not None
         return LiftedValue.observed(abs(self.value))
 
+    __hash__ = None  # type: ignore[assignment]  # NaN-like missing equality forbids dict/set hashing
+
     def __eq__(self, other: object) -> bool:
         if self.value is None:
             return False
@@ -170,7 +175,7 @@ class LiftedValue:
             if other.value is None:
                 return False
             return float(self.value) == float(other.value)
-        if isinstance(other, (int, float)) and not isinstance(other, bool):
+        if isinstance(other, numbers.Real) and not isinstance(other, bool):
             return math.isfinite(float(other)) and float(self.value) == float(other)
         return NotImplemented
 
@@ -307,6 +312,9 @@ def _is_raw_nonfinite(x: Any) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and not math.isfinite(float(x))
 
 
+LiftedValue.__hash__ = None  # type: ignore[assignment]
+
+
 def check_h1_to_h2_promotion(
     f_stat: Any,
     p_heidi: Any,
@@ -389,7 +397,10 @@ def check_h1_to_h2_promotion(
         missing_reasons.append("f_stat_missing")
     if h_lv.is_missing:
         missing_reasons.append("p_heidi_missing")
-    if n_heidi_snps is not None and n_heidi_snps < min_heidi_snps:
+    if n_heidi_snps is None:
+        reasons.append('n_heidi_snps_missing_undetermined')
+        return EvidentiaryStatus(genetic_tier=GeneticTier.H1_ASSOCIATION, promotion_status=PromotionStatus.UNDETERMINED, reasons=tuple(reasons))
+    if n_heidi_snps < min_heidi_snps:
         missing_reasons.append(f"underpowered_heidi_snps<{min_heidi_snps}")
     if p4_lv.is_missing:
         missing_reasons.append("pp_h4_missing")

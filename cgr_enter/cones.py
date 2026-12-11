@@ -228,7 +228,7 @@ class PoolResult:
 
 def pool_typed_effects(
     effects: Sequence[TypedEffect],
-    model: str = "RE_PM_HKSJ",
+    model: str = "RE_PM_MODIFIED_HKSJ",
     corr_matrix: Optional[np.ndarray] = None,
     allow_layer_cascade: bool = False,
     allow_compartment_containment: bool = False,
@@ -241,7 +241,7 @@ def pool_typed_effects(
     """
     if not effects:
         raise ValueError("effects must be non-empty.")
-    if model not in ("RE_PM_HKSJ", "FE_IVW", "GLS"):
+    if model not in ("RE_PM_MODIFIED_HKSJ", "FE_IVW", "GLS"):
         raise ValueError("model must be 'RE_PM_HKSJ', 'FE_IVW', or 'GLS'.")
     if corr_matrix is not None and model != "GLS":
         raise ValueError(f"corr_matrix supplied with model={model!r}; set model='GLS' explicitly (fixes H4).")
@@ -401,7 +401,7 @@ def pool_typed_effects(
                 t_crit = float(student_t.ppf(0.975, df=k - 2))
                 pi_half = t_crit * math.sqrt(tau2 + se ** 2)
                 pred_int = (mu - pi_half, mu + pi_half)
-            used = "RE_PM_HKSJ"
+            used = "RE_PM_MODIFIED_HKSJ"
 
     return PoolResult(
         cone_compatible=True,

@@ -1,23 +1,24 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cgr-enter"
-version = "5.0.0"
-description = "Thin domain statistical engine for CGR multi-omics, spatial transcriptomics, and cross-ancestry genetics wired onto enter-core>=0.2.0."
+version = "5.1.0"
+description = "Formally audited, fail-closed statistical engine for multi-omics, spatial transcriptomics, and cross-ancestry genetics (standalone + enter-core>=0.2.0 compatible)."
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{name = "Ngo Cheung"}]
 dependencies = [
-    "enter-core>=0.2.0",
     "numpy>=1.26",
     "scipy>=1.11",
     "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
+core = ["enter-core>=0.2.0"]
 spatial = ["shapely>=2.1"]
 parquet = ["pyarrow>=14.0"]
 dev = ["shapely>=2.1", "pyarrow>=14.0", "pandas>=2.0"]

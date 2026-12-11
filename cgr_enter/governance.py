@@ -403,7 +403,7 @@ class GovernanceLedger:
             "git_commit": git_commit,
             "config_sha256": self.config_sha256,
             "packages": {
-                "cgr_enter": self.version,
+                "cgr_enter_version": "5.1.0", "study_version": self.version,
                 "numpy": np.__version__,
                 "scipy": scipy.__version__,
                 "shapely": _safe_pkg_version("shapely"),

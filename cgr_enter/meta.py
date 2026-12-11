@@ -160,7 +160,7 @@ def acat_from_logp(
             "rubric": rubric.to_dict(),
         }
 
-    # Standard regime: exact trigonometric identities with ZERO threshold switches (fixes A2)
+    # Standard regime: exact trigonometric identities with asymptotically exact tail regime (min(log_p) < -35) (fixes A2)
     # tan((0.5 - p)*pi) == 1 / tan(pi * p), and sf(T) == arctan2(1.0, T) / pi
     p_eff = np.exp(lp_eff)
     t_stat = float(np.sum(w / np.tan(math.pi * p_eff)))
@@ -425,7 +425,7 @@ def community_preserving_rewiring_null(
     block_labels: Sequence[int],
     score_fn: Callable[[List[Tuple[int, int]]], float],
     n_draws: int = 200,
-    swaps_per_edge: float = 1.0,
+    swaps_per_edge: float = 10.0,
     seed: int = 0,
 ) -> Dict[str, Any]:
     """Besag-Clifford (1989) parallel-chain sparse community-preserving rewiring null (fixes §3.2).

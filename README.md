@@ -1,4 +1,4 @@
-# `cgr-enter` v4.0.0
+# `cgr-enter` v5.1.0
 
 Formally audited, fail-closed statistical and governance engine for multi-omics, spatial transcriptomics, causal genetics, and LINCS L1000 drug-repurposing pipelines, enforcing the standing evidentiary lock:
 
@@ -6,7 +6,7 @@ Formally audited, fail-closed statistical and governance engine for multi-omics,
 BAR_INCREMENT = 0  (Association ⇏ Colocalization ⇏ Clinical Efficacy)
 ```
 
-## Highlights in v4.0.0
+## Highlights in v5.1.0
 
 - **Governance & Provenance (G1–G12):** Fail-closed strict audit (`check-drive` enforces lockfile presence, `full_verify=True`, rejects `NEW_UNPINNED` / `MISSING_REQUIRED` / `MISSING_PINNED` / `HASH_MISMATCH`), strict set-equality in `verify_ledger`, path-traversal (`..`) rejection, unlisted-file detection in Merkle directory hashes, `--force` lockfile overwrite protection with timestamped backup, atomic file writes (`os.replace`), fail-closed unknown `live_check` names, Parquet schema column checks, and manual `dataclasses.fields` recursion in strict JSON serialization.
 - **Spatial & L1000 (`spatial.py`, V1–V7):** $O(n \log n)$ ordered Shapely 2.1+ Voronoi tessellation (`ordered=True`), per-section percolation audit, required `section_ids` for Voronoi weighting, duplicate-coordinate check, symmetric CR2 cluster-robust SE with Bell–McCaffrey/Satterthwaite `df_bm`, restricted wild cluster bootstrap-$t$ (Webb 6-point for $G < 12$, Rademacher otherwise), weighted MAD scale, and CMap-style compound-null + without-replacement gene-null permutation calibration.

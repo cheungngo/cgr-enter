@@ -1,4 +1,4 @@
-"""cgr_enter v5.0.0 — Thin domain engine wired onto enter-core>=0.2.0 (BAR_INCREMENT = 0).
+"""cgr_enter v5.1.0 — Thin domain engine wired onto enter-core>=0.2.0 (BAR_INCREMENT = 0).
 
 Top-level `__all__` exports ONLY validated methods. Unvalidated exploratory diagnostics
 reside in `cgr_enter.experimental` and emit `ExperimentalWarning`.
@@ -6,8 +6,9 @@ reside in `cgr_enter.experimental` and emit `ExperimentalWarning`.
 
 from __future__ import annotations
 
-import enter_core
-from enter_core import (
+from cgr_enter._compat import (
+    ENTER_CORE_VERSION,
+    ENTER_CORE_WIRED,
     block_diagonal_r_paving,
     chebyshev_spectral_screen,
     cutoff_stability_certificate,
@@ -98,33 +99,21 @@ from cgr_enter.spatial import (
     morans_i_residuals,
 )
 
-__version__ = "5.0.0"
+__version__ = "5.1.0"
 
-
-def _verify_enter_core_handshake(min_version: tuple[int, int] = (0, 2)) -> str:
-    ver_str = str(enter_core.__version__)
-    parts = tuple(int(p) for p in ver_str.split(".")[:2])
-    if parts < min_version:
-        raise RuntimeError(f"cgr-enter {__version__} requires enter-core>={min_version[0]}.{min_version[1]}, got {ver_str}")
-    if enter_core.BAR_INCREMENT != 0:
-        raise RuntimeError("Structural lock violation: enter_core.BAR_INCREMENT != 0")
-    return ver_str
-
-
-ENTER_CORE_VERSION = _verify_enter_core_handshake()
 
 ENTER_CORE_COMPAT = {
     "version": __version__,
     "enter_core_version": ENTER_CORE_VERSION,
-    "enter_core_wired": True,
-    "shared_with": "enter-twas>=1.2.0",
+    "enter_core_wired": ENTER_CORE_WIRED,
+    "shared_with": "enter-twas>=1.4.0",
     "l1000_delta": DELTA_L1000,
     "l1000_reversal_sign": "negative",
     "l1000_estimands": ("sign_collapsed", "enter_core_adr003"),
     "acat_exact_logp": True,
     "allele_set_first_harmoniser": True,
     "bb2014_arbitrary_bonferroni_by": True,
-    "bar_increment": enter_core.BAR_INCREMENT,
+    "bar_increment": BAR_INCREMENT,
 }
 
 __all__ = [
@@ -139,6 +128,7 @@ __all__ = [
     "chebyshev_spectral_screen",
     "block_diagonal_r_paving",
     "ENTER_CORE_VERSION",
+    "ENTER_CORE_WIRED",
     "BAR_INCREMENT",
     "STANDING_LOCK_NOTE",
     "DELTA_L1000",
