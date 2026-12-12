@@ -5,13 +5,15 @@ directional Weyl Stouffer, excess-over-1/n locus audit, and Besag-Clifford paral
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy import stats
 from scipy.special import logsumexp
 from scipy.stats import norm
 
-from cgr_enter.lifted import LiftedValue, MissingReason
+from cgr_enter._compat import ENTER_CORE_WIRED
+from cgr_enter.lifted import BAR_INCREMENT, LiftedValue, MissingReason
 from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
 
 
@@ -491,3 +493,144 @@ def community_preserving_rewiring_null(
         "n_edges": len(base_sorted),
         "swap_acceptance_rate": acc_lv,
     }
+
+
+def leave_one_gene_out_jackknife(
+    genes: Sequence[str],
+    z_a: Sequence[float],
+    z_b: Optional[Sequence[float]] = None,
+    *,
+    min_abs_threshold: float = 2.0,
+) -> Dict[str, Any]:
+    """Leave-One-Gene-Out (LOGO) polygenicity jackknife (Study 086SvE v4.0 & 086SvCp2 v5.0)."""
+    if ENTER_CORE_WIRED:
+        try:
+            from enter_core.meta import leave_one_gene_out_jackknife as _ec_logo
+            out = _ec_logo(genes, z_a, z_b, min_abs_threshold=min_abs_threshold)
+            return {
+                "n_genes": out.n_genes,
+                "full_stat": LiftedValue.observed(out.full_stat.unwrap()) if not out.full_stat.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "worst_logo_stat": LiftedValue.observed(out.worst_logo_stat.unwrap()) if not out.worst_logo_stat.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "top_driver_gene": out.top_driver_gene,
+                "polygenic_pass": out.polygenic_pass,
+                "bar_increment": BAR_INCREMENT,
+            }
+        except Exception:
+            pass
+    g_list = [str(g) for g in genes]
+    a_arr = np.asarray(z_a, dtype=float)
+    if z_b is None:
+        fin = np.isfinite(a_arr)
+        g_ok, a_ok = [g_list[i] for i in range(len(g_list)) if fin[i]], a_arr[fin]
+        if a_ok.size < 3:
+            miss = LiftedValue.missing(MissingReason.LOW_COVERAGE)
+            return {"n_genes": int(a_ok.size), "full_stat": miss, "worst_logo_stat": miss, "top_driver_gene": None, "polygenic_pass": False, "bar_increment": BAR_INCREMENT}
+        full_s = float(np.sum(a_ok) / math.sqrt(a_ok.size))
+        logo_s = [(g_ok[k], float(np.sum(np.delete(a_ok, k)) / math.sqrt(a_ok.size - 1))) for k in range(a_ok.size)]
+    else:
+        b_arr = np.asarray(z_b, dtype=float)
+        fin = np.isfinite(a_arr) & np.isfinite(b_arr)
+        g_ok, a_ok, b_ok = [g_list[i] for i in range(len(g_list)) if fin[i]], a_arr[fin], b_arr[fin]
+        if a_ok.size < 3:
+            miss = LiftedValue.missing(MissingReason.LOW_COVERAGE)
+            return {"n_genes": int(a_ok.size), "full_stat": miss, "worst_logo_stat": miss, "top_driver_gene": None, "polygenic_pass": False, "bar_increment": BAR_INCREMENT}
+        full_s = float(stats.ttest_rel(a_ok, b_ok).statistic)
+        logo_s = [(g_ok[k], float(stats.ttest_rel(np.delete(a_ok, k), np.delete(b_ok, k)).statistic)) for k in range(a_ok.size)]
+    worst_g, worst_s = min(logo_s, key=lambda kv: abs(kv[1]))
+    return {
+        "n_genes": len(g_ok),
+        "full_stat": LiftedValue.observed(round(full_s, 4)),
+        "worst_logo_stat": LiftedValue.observed(round(worst_s, 4)),
+        "top_driver_gene": worst_g,
+        "polygenic_pass": bool(abs(worst_s) >= min_abs_threshold and (full_s * worst_s > 0.0)),
+        "bar_increment": BAR_INCREMENT,
+    }
+
+
+def residualize_confounder_signature(
+    disease_z: Mapping[str, float],
+    confounder_z: Mapping[str, float],
+    *,
+    target_genes: Sequence[str] = (),
+    n_boot: int = 500,
+    seed: int = 86052,
+) -> Dict[str, Any]:
+    """OLS confounder-signature residualization with bootstrap 95% CIs (Study 086SvCp2 v5.0)."""
+    rng = np.random.default_rng(seed)
+    if ENTER_CORE_WIRED:
+        try:
+            from enter_core.meta import residualize_confounder_signature as _ec_resid
+            out = _ec_resid(disease_z, confounder_z, target_genes=target_genes, n_boot=n_boot, rng=rng)
+            return {
+                "n_shared": out.n_shared,
+                "slope": LiftedValue.observed(out.slope.unwrap()) if not out.slope.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "corr_r": LiftedValue.observed(out.corr_r.unwrap()) if not out.corr_r.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "corr_p": LiftedValue.observed(out.corr_p.unwrap()) if not out.corr_p.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "residualized_z": out.residualized_z,
+                "target_ci95": out.target_ci95,
+                "bar_increment": BAR_INCREMENT,
+            }
+        except Exception:
+            pass
+    shared = [g for g in confounder_z if g in disease_z and math.isfinite(float(disease_z[g])) and math.isfinite(float(confounder_z[g]))]
+    if len(shared) < 6:
+        miss = LiftedValue.missing(MissingReason.LOW_COVERAGE)
+        return {"n_shared": len(shared), "slope": miss, "corr_r": miss, "corr_p": miss, "residualized_z": dict(disease_z), "target_ci95": {}, "bar_increment": BAR_INCREMENT}
+    x = np.array([float(confounder_z[g]) for g in shared], dtype=float)
+    y = np.array([float(disease_z[g]) for g in shared], dtype=float)
+    lr = stats.linregress(x, y)
+    slope, intercept, r_val, p_val = float(lr.slope), float(lr.intercept), float(lr.rvalue), float(lr.pvalue)
+    resid = {str(k): float(v) for k, v in disease_z.items()}
+    for g in shared:
+        resid[g] = float(float(disease_z[g]) - (intercept + slope * float(confounder_z[g])))
+    ci_map: Dict[str, Tuple[float, float]] = {}
+    if target_genes and n_boot >= 50:
+        bs, bi = [], []
+        for _ in range(n_boot):
+            idx = rng.integers(0, len(shared), size=len(shared))
+            if float(np.std(x[idx])) > 1e-8:
+                lrb = stats.linregress(x[idx], y[idx])
+                bs.append(float(lrb.slope))
+                bi.append(float(lrb.intercept))
+        if len(bs) >= 20:
+            bs_a, bi_a = np.asarray(bs, dtype=float), np.asarray(bi, dtype=float)
+            for tg in target_genes:
+                if tg in disease_z and tg in confounder_z:
+                    vals = float(disease_z[tg]) - (bi_a + bs_a * float(confounder_z[tg]))
+                    ci_map[str(tg)] = (round(float(np.percentile(vals, 2.5)), 4), round(float(np.percentile(vals, 97.5)), 4))
+    return {
+        "n_shared": len(shared),
+        "slope": LiftedValue.observed(round(slope, 5)),
+        "corr_r": LiftedValue.observed(round(r_val, 5)),
+        "corr_p": LiftedValue.observed(p_val),
+        "residualized_z": resid,
+        "target_ci95": ci_map,
+        "bar_increment": BAR_INCREMENT,
+    }
+
+
+def steiger_dependent_r_test(r12: float, r13: float, r23: float, n: int) -> Dict[str, Any]:
+    """Steiger (1980) Z-test for two dependent correlations sharing a common variable (Study 086SvDp3 v3.0)."""
+    if ENTER_CORE_WIRED:
+        try:
+            from enter_core.meta import steiger_dependent_r_test as _ec_st
+            out = _ec_st(r12, r13, r23, n)
+            return {
+                "n": out.n,
+                "z_stat": LiftedValue.observed(out.z_stat.unwrap()) if not out.z_stat.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "p_value": LiftedValue.observed(out.p_value.unwrap()) if not out.p_value.is_missing else LiftedValue.missing(MissingReason.LOW_COVERAGE),
+                "bar_increment": BAR_INCREMENT,
+            }
+        except Exception:
+            pass
+    if n < 4 or not all(math.isfinite(v) and abs(v) < 1.0 for v in (r12, r13, r23)):
+        miss = LiftedValue.missing(MissingReason.LOW_COVERAGE)
+        return {"n": n, "z_stat": miss, "p_value": miss, "bar_increment": BAR_INCREMENT}
+    z12, z13 = math.atanh(r12), math.atanh(r13)
+    rm2 = 0.5 * (r12 * r12 + r13 * r13)
+    denom = max(1.0 - rm2, 1e-12)
+    f_val = min((1.0 - r23) / (2.0 * denom), 1.0 / denom)
+    h_val = (1.0 - f_val * rm2) / (denom * denom)
+    se = math.sqrt(max(2.0 * (1.0 - r23) * h_val / max(n - 3, 1), 1e-12))
+    z_s = (z12 - z13) / se
+    return {"n": n, "z_stat": LiftedValue.observed(round(z_s, 4)), "p_value": LiftedValue.observed(float(2.0 * stats.norm.sf(abs(z_s)))), "bar_increment": BAR_INCREMENT}

@@ -1,4 +1,4 @@
-"""cgr_enter v5.1.1 — Thin domain engine wired onto enter-core>=0.2.0 (BAR_INCREMENT = 0).
+"""cgr_enter v5.2.0 — Thin domain engine wired onto enter-core>=0.2.0 (BAR_INCREMENT = 0).
 
 Top-level `__all__` exports ONLY validated methods. Unvalidated exploratory diagnostics
 reside in `cgr_enter.experimental` and emit `ExperimentalWarning`.
@@ -46,7 +46,13 @@ from cgr_enter.cutoffs import (
     normalized_kendall_distance,
     run_cutoff_sweep,
 )
-from cgr_enter.geometry import cross_ancestry_jaccard_nulls, rank1_effect_factorization_test
+from cgr_enter.geometry import (
+    afr_ld_decoupling_index,
+    cross_ancestry_jaccard_nulls,
+    gavish_donoho_effective_rank,
+    normalized_fragmentation_entropy,
+    rank1_effect_factorization_test,
+)
 from cgr_enter.governance import (
     STRICT_OK,
     AuditFailure,
@@ -87,7 +93,16 @@ from cgr_enter.meta import (
     community_preserving_rewiring_null,
     estimate_sigma_op_bound,
     frame_perturbed_stouffer,
+    leave_one_gene_out_jackknife,
+    residualize_confounder_signature,
+    steiger_dependent_r_test,
     wpm_locus_sensitivity_audit,
+)
+from cgr_enter.perturbation import (
+    CGR_V2_PILLAR_MAP,
+    classify_neural_l1000_power,
+    efficacy_gated_pareto_frontier,
+    score_dual_backfire_reversal,
 )
 from cgr_enter.rubric import RUBRIC_REGISTRY, RUBRIC_VERSION, DocumentaryRubric, non_transfer_token
 from cgr_enter.spatial import (
@@ -95,18 +110,20 @@ from cgr_enter.spatial import (
     VoronoiWeightsResult,
     clipped_voronoi_weights,
     huber_l1000_reversal,
+    donor_clustered_spatial_cr2_fdr,
     huber_voronoi_regression,
     morans_i_residuals,
+    wild_cluster_bootstrap_paired,
 )
 
-__version__ = "5.1.1"
+__version__ = "5.2.0"
 
 
 ENTER_CORE_COMPAT = {
     "version": __version__,
     "enter_core_version": ENTER_CORE_VERSION,
     "enter_core_wired": ENTER_CORE_WIRED,
-    "shared_with": "enter-twas>=1.4.0",
+    "shared_with": "enter-twas>=1.6.0",
     "l1000_delta": DELTA_L1000,
     "l1000_reversal_sign": "negative",
     "l1000_estimands": ("sign_collapsed", "enter_core_adr003"),
@@ -199,5 +216,17 @@ __all__ = [
     "sha256_file",
     "merkle_sha256_directory",
     "GovernanceLedger",
+    "CGR_V2_PILLAR_MAP",
+    "afr_ld_decoupling_index",
+    "classify_neural_l1000_power",
+    "donor_clustered_spatial_cr2_fdr",
+    "efficacy_gated_pareto_frontier",
+    "gavish_donoho_effective_rank",
+    "leave_one_gene_out_jackknife",
+    "normalized_fragmentation_entropy",
+    "residualize_confounder_signature",
+    "score_dual_backfire_reversal",
+    "steiger_dependent_r_test",
+    "wild_cluster_bootstrap_paired",
     "verify_ledger",
 ]

@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.stats import t as student_t
 
-from cgr_enter.lifted import LiftedValue, MissingReason
+from cgr_enter.lifted import BAR_INCREMENT, LiftedValue, MissingReason
 from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
 
 DELTA_L1000: float = 2.0
@@ -833,3 +833,75 @@ def huber_l1000_reversal(
         "delta": delta,
         "sign_convention": "negative_is_reversal_one_sided",
     }
+
+
+def wild_cluster_bootstrap_paired(
+    diffs: Sequence[float] | np.ndarray,
+    *,
+    n_boot: int = 1000,
+    seed: int = 86052,
+) -> Dict[str, Any]:
+    """Donor-level Rademacher wild cluster bootstrap paired contrast test (Study 086SvCp2 v5.0)."""
+    d_raw = np.asarray(diffs, dtype=float)
+    d = d_raw[np.isfinite(d_raw)]
+    n = int(d.size)
+    if n < 3:
+        return {
+            "n_donors": n,
+            "mean_diff": LiftedValue.missing(MissingReason.LOW_COVERAGE),
+            "t_stat": LiftedValue.missing(MissingReason.LOW_COVERAGE),
+            "p_boot": LiftedValue.missing(MissingReason.LOW_COVERAGE),
+            "bar_increment": BAR_INCREMENT,
+        }
+    mean_obs = float(np.mean(d))
+    se_obs = float(np.std(d, ddof=1) / math.sqrt(n))
+    t_obs = mean_obs / max(se_obs, 1e-12)
+    rng = np.random.default_rng(seed)
+    d_cent = d - mean_obs
+    n_b = max(100, int(n_boot))
+    signs = rng.choice(np.array([-1.0, 1.0]), size=(n_b, n))
+    boot_mat = signs * d_cent[None, :]
+    b_means = np.mean(boot_mat, axis=1)
+    b_ses = np.maximum(np.std(boot_mat, axis=1, ddof=1) / math.sqrt(n), 1e-12)
+    t_boot = np.abs(b_means / b_ses)
+    p_boot = float((1 + int(np.sum(t_boot >= abs(t_obs)))) / (n_b + 1))
+    return {
+        "n_donors": n,
+        "mean_diff": LiftedValue.observed(round(mean_obs, 5)),
+        "t_stat": LiftedValue.observed(round(t_obs, 4)),
+        "p_boot": LiftedValue.observed(p_boot),
+        "bar_increment": BAR_INCREMENT,
+    }
+
+
+def donor_clustered_spatial_cr2_fdr(
+    feature_diffs: Mapping[str, Sequence[float]],
+    *,
+    n_boot: int = 1000,
+    seed: int = 86052,
+) -> List[Dict[str, Any]]:
+    """Run donor-clustered wild bootstrap across spatial features and apply BH-FDR (FDR_CR2)."""
+    rows: List[Dict[str, Any]] = []
+    for idx, (feat, vals) in enumerate(feature_diffs.items()):
+        res = wild_cluster_bootstrap_paired(vals, n_boot=n_boot, seed=seed + idx)
+        res["feature"] = str(feat)
+        rows.append(res)
+    # BH-FDR preserving missing p-values
+    valid_idx = [i for i, r in enumerate(rows) if not r["p_boot"].is_missing]
+    m = len(valid_idx)
+    if m > 0:
+        pvals = np.array([float(rows[i]["p_boot"].value) for i in valid_idx], dtype=float)
+        order = np.argsort(pvals)
+        qvals = np.empty(m, dtype=float)
+        running = 1.0
+        for rank_rev in range(m - 1, -1, -1):
+            orig = int(order[rank_rev])
+            q_i = min(running, float(pvals[orig]) * float(m) / float(rank_rev + 1))
+            running = q_i
+            qvals[orig] = min(1.0, q_i)
+        for k, row_i in enumerate(valid_idx):
+            rows[row_i]["fdr_cr2"] = LiftedValue.observed(round(float(qvals[k]), 6))
+    for r in rows:
+        if "fdr_cr2" not in r:
+            r["fdr_cr2"] = LiftedValue.missing(MissingReason.NOT_EVALUATED)
+    return rows

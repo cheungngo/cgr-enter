@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Sequence, Any, Dict, Mapping, Optional, Tuple
 
 import numpy as np
 
-from cgr_enter.lifted import LiftedValue, MissingReason
+from cgr_enter.lifted import BAR_INCREMENT, LiftedValue, MissingReason
 from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
 
 
@@ -232,3 +232,47 @@ def rank1_effect_factorization_test(
         "p_excess_rank": LiftedValue.observed(p_val),
         "regime": "EXCESS_RANK_DETECTED" if p_val < 0.05 else "CONSISTENT_WITH_RANK1",
     }
+
+
+def normalized_fragmentation_entropy(weights: Sequence[float] | np.ndarray) -> LiftedValue:
+    """Normalized Shannon entropy H / log(K) of a non-negative variance spectrum (Study 086SvDp2 v3.0)."""
+    w = np.asarray(weights, dtype=float)
+    w = w[np.isfinite(w) & (w > 0.0)]
+    if w.size < 2:
+        return LiftedValue.missing(MissingReason.LOW_COVERAGE)
+    p = w / float(np.sum(w))
+    return LiftedValue.observed(round(float(-np.sum(p * np.log(p))) / math.log(float(w.size)), 6))
+
+
+def gavish_donoho_effective_rank(matrix: np.ndarray) -> Dict[str, Any]:
+    """Gavish-Donoho (2014) optimal singular-value threshold effective rank (Study 086SvDp2 v3.0)."""
+    X = np.asarray(matrix, dtype=float)
+    if X.ndim != 2 or min(X.shape) < 2 or not np.all(np.isfinite(X)):
+        return {
+            "effective_rank": 0,
+            "omega_beta": 0.0,
+            "top_variance_explained": 0.0,
+            "fragmentation_entropy": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
+            "bar_increment": BAR_INCREMENT,
+        }
+    m, n = X.shape
+    beta = float(min(m, n)) / float(max(m, n))
+    omega = 0.56 * (beta ** 3) - 0.95 * (beta ** 2) + 1.82 * beta + 1.43
+    svals = np.linalg.svd(X, compute_uv=False)
+    thr = omega * float(np.median(svals))
+    var = np.square(svals)
+    tot = float(np.sum(var))
+    return {
+        "effective_rank": int(np.sum(svals > thr)),
+        "omega_beta": round(omega, 5),
+        "top_variance_explained": round(float(var[0] / tot), 6) if tot > 1e-12 else 0.0,
+        "fragmentation_entropy": normalized_fragmentation_entropy(var),
+        "bar_increment": BAR_INCREMENT,
+    }
+
+
+def afr_ld_decoupling_index(r2_eur: float, r2_afr: float, *, min_eur_r2: float = 0.05) -> LiftedValue:
+    """Quantify EUR->AFR LD collapse (1 - r2_AFR / r2_EUR) for trans-ethnic fine-mapping (Study 086SvCp2 v5.0)."""
+    if not (math.isfinite(r2_eur) and math.isfinite(r2_afr)) or r2_eur < min_eur_r2:
+        return LiftedValue.missing(MissingReason.NOT_EVALUATED)
+    return LiftedValue.observed(round(float(1.0 - r2_afr / r2_eur), 4))
