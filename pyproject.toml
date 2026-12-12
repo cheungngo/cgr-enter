@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cgr-enter"
-version = "5.1.0"
+version = "5.1.1"
 description = "Formally audited, fail-closed statistical engine for multi-omics, spatial transcriptomics, and cross-ancestry genetics (standalone + enter-core>=0.2.0 compatible)."
 readme = "README.md"
 license = "MIT"

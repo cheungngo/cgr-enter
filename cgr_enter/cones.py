@@ -22,19 +22,38 @@ _COMPLEMENT = {"A": "T", "T": "A", "C": "G", "G": "C"}
 
 
 class Compartment(str, Enum):
-    CNS_CORTEX = "UBERON:0000956"         # cerebral cortex
-    CNS_FRONTAL_CORTEX = "UBERON:0001870" # frontal cortex
-    CNS_BASAL_GANGLIA = "UBERON:0002420"  # basal ganglion (subcortical)
-    CNS_ASTROCYTE = "CL:0000127"          # astrocyte (cell type)
-    PERIPHERAL_BLOOD = "UBERON:0000178"   # blood
-    ARTERIAL_WALL = "UBERON:0001637"      # artery
+    CNS_CORTEX = "UBERON:0000956"              # cerebral cortex
+    CNS_FRONTAL_CORTEX = "UBERON:0001870"      # frontal cortex
+    CNS_ANTERIOR_CINGULATE = "UBERON:0009835"  # anterior cingulate cortex
+    CNS_HIPPOCAMPUS = "UBERON:0001954"         # hippocampus
+    CNS_AMYGDALA = "UBERON:0001876"            # amygdala
+    CNS_BASAL_GANGLIA = "UBERON:0002420"       # basal ganglion (subcortical)
+    CNS_CAUDATE = "UBERON:0001873"             # caudate nucleus
+    CNS_PUTAMEN = "UBERON:0001874"             # putamen
+    CNS_NUCLEUS_ACCUMBENS = "UBERON:0001882"   # nucleus accumbens
+    CNS_ASTROCYTE = "CL:0000127"               # astrocyte (cell type)
+    CNS_MICROGLIA = "CL:0000129"               # microglial cell
+    CNS_NEURON = "CL:0000540"                  # neuron
+    CNS_OLIGODENDROCYTE = "CL:0000128"         # oligodendrocyte
+    PERIPHERAL_BLOOD = "UBERON:0000178"        # blood
+    ARTERIAL_WALL = "UBERON:0001637"           # artery
 
 
 # Explicit versioned part_of containment pairs (child, parent)
 COMPATIBLE_CONTAINMENT = frozenset({
     (Compartment.CNS_FRONTAL_CORTEX, Compartment.CNS_CORTEX),
+    (Compartment.CNS_ANTERIOR_CINGULATE, Compartment.CNS_CORTEX),
+    (Compartment.CNS_CAUDATE, Compartment.CNS_BASAL_GANGLIA),
+    (Compartment.CNS_PUTAMEN, Compartment.CNS_BASAL_GANGLIA),
+    (Compartment.CNS_NUCLEUS_ACCUMBENS, Compartment.CNS_BASAL_GANGLIA),
     (Compartment.CNS_ASTROCYTE, Compartment.CNS_CORTEX),
     (Compartment.CNS_ASTROCYTE, Compartment.CNS_FRONTAL_CORTEX),
+    (Compartment.CNS_MICROGLIA, Compartment.CNS_CORTEX),
+    (Compartment.CNS_MICROGLIA, Compartment.CNS_FRONTAL_CORTEX),
+    (Compartment.CNS_NEURON, Compartment.CNS_CORTEX),
+    (Compartment.CNS_NEURON, Compartment.CNS_FRONTAL_CORTEX),
+    (Compartment.CNS_OLIGODENDROCYTE, Compartment.CNS_CORTEX),
+    (Compartment.CNS_OLIGODENDROCYTE, Compartment.CNS_FRONTAL_CORTEX),
 })
 
 

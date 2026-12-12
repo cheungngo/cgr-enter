@@ -1,4 +1,4 @@
-"""cgr_enter v5.1.0 — Thin domain engine wired onto enter-core>=0.2.0 (BAR_INCREMENT = 0).
+"""cgr_enter v5.1.1 — Thin domain engine wired onto enter-core>=0.2.0 (BAR_INCREMENT = 0).
 
 Top-level `__all__` exports ONLY validated methods. Unvalidated exploratory diagnostics
 reside in `cgr_enter.experimental` and emit `ExperimentalWarning`.
@@ -99,7 +99,7 @@ from cgr_enter.spatial import (
     morans_i_residuals,
 )
 
-__version__ = "5.1.0"
+__version__ = "5.1.1"
 
 
 ENTER_CORE_COMPAT = {

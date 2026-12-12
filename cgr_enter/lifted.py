@@ -32,6 +32,18 @@ class MissingReason(str, Enum):
     PSEUDOREPLICATION = "PSEUDOREPLICATION"
     DIVISION_BY_ZERO = "DIVISION_BY_ZERO"
     UNDERPOWERED_HEIDI = "UNDERPOWERED_HEIDI"
+    # Harmonized cross-repo members/aliases (enter-twas v1.5.0 parity)
+    NOT_EVALUATED = "NOT_EVALUATED"
+    LD_MISMATCH_QUARANTINED = "LD_MISMATCH_QUARANTINED"
+    PALINDROMIC_DROPPED = "PALINDROMIC_DROPPED"
+    WEIGHT_FIT_FAILED = "WEIGHT_FIT_FAILED"
+    UNMEASURED_LAYER = "UNMEASURED_LAYER"
+    UNDERPOWERED_REFERENCE = "UNDERPOWERED_REFERENCE"
+    DELETION_TRACE_FAILURE = "DELETION_TRACE_FAILURE"
+    GLASSY_LD_JAMMING = "GLASSY_LD_JAMMING"
+    CAPACITY_REFUSAL = "CAPACITY_REFUSAL"
+    INSUFFICIENT_INSTRUMENTS = "INSUFFICIENT_INSTRUMENTS"
+    CONE_DISCORDANCE = "CONE_DISCORDANT"
 
 
 class GeneticTier(str, Enum):
@@ -398,9 +410,8 @@ def check_h1_to_h2_promotion(
     if h_lv.is_missing:
         missing_reasons.append("p_heidi_missing")
     if n_heidi_snps is None:
-        reasons.append('n_heidi_snps_missing_undetermined')
-        return EvidentiaryStatus(genetic_tier=GeneticTier.H1_ASSOCIATION, promotion_status=PromotionStatus.UNDETERMINED, reasons=tuple(reasons))
-    if n_heidi_snps < min_heidi_snps:
+        missing_reasons.append("n_heidi_snps_missing_undetermined")
+    elif n_heidi_snps < min_heidi_snps:
         missing_reasons.append(f"underpowered_heidi_snps<{min_heidi_snps}")
     if p4_lv.is_missing:
         missing_reasons.append("pp_h4_missing")
