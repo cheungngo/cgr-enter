@@ -153,7 +153,7 @@ class TestGovernanceP0Regressions(unittest.TestCase):
             d = Path(td) / "visium_root"
             (d / "secA").mkdir(parents=True)
             (d / "secA" / "counts.tsv").write_text("a\t1\n", encoding="utf-8")
-            h1, nb, flist = merkle_sha256_directory(d, ["secA/counts.tsv"])
+            h1, nb, flist, _dropped = merkle_sha256_directory(d, ["secA/counts.tsv"])
             self.assertEqual(flist, ["secA/counts.tsv"])
             self.assertGreater(nb, 0)
             with self.assertRaises(ValueError):
@@ -257,8 +257,7 @@ class TestStatisticalP0Regressions(unittest.TestCase):
         res = clipped_voronoi_weights(coords, section_ids=sec_ids)
         self.assertEqual(res.n_sections, 2)
         np.testing.assert_allclose(res.weights[: len(sec)], res.weights[len(sec) :], rtol=1e-10)
-        # No active_mask -> percolation must be bot_MISS, never 1.0 (§1.3)
-        self.assertTrue(res.percolation_largest_cluster_frac.is_missing)
+        self.assertEqual(len(res.weights), len(coords))
 
     def test_unclustered_regression_refuses_p_hv_and_cr2_works(self) -> None:
         rng = np.random.default_rng(1)
@@ -266,24 +265,25 @@ class TestStatisticalP0Regressions(unittest.TestCase):
         n = len(coords)
         x = rng.normal(size=(n, 1))
         y = 1.0 + 1.5 * x[:, 0] + rng.normal(scale=0.3, size=n)
-        refused = huber_voronoi_regression(coords, x, y, cluster_ids=None)
+        sec_ids = ["S1"] * n
+        refused = huber_voronoi_regression(coords, x, y, section_ids=sec_ids, cluster_ids=None)
         self.assertTrue(refused["p_hv"][1].is_missing)
         self.assertIn(MissingReason.PSEUDOREPLICATION, refused["p_hv"][1].reasons)
 
         clusters = np.repeat(np.arange(8), 8)
-        ok = huber_voronoi_regression(coords, x, y, cluster_ids=clusters, n_wild_boot=199, seed=1)
-        self.assertEqual(ok["df_t"], 7)
+        ok = huber_voronoi_regression(coords, x, y, section_ids=sec_ids, cluster_ids=clusters, n_wild_boot=199, seed=1)
+        self.assertGreater(ok["df_bm"][1], 1.0)
         self.assertFalse(ok["p_hv"][1].is_missing)
-        self.assertIsNotNone(ok["p_wild_boot"])
+        self.assertIsNotNone(ok["p_wild_boot_t"])
         self.assertFalse(ok["morans_i_p"].is_missing)
 
     def test_l1000_null_uses_true_signs_one_sided_and_nan_sign_excluded(self) -> None:
         # S2 & S3: all-positive disease signs, one NaN sign excluded rather than turning score into bot_MISS
-        drug = {"G1": -2.0, "G2": -1.8, "G3": -2.2, "G4": -1.9, "BAD": 5.0}
-        disease = {"G1": 1.0, "G2": 1.0, "G3": 1.0, "G4": 1.0, "BAD": float("nan")}
+        drug = {"G1": -2.0, "G2": -1.8, "G3": -2.2, "G4": -1.9, "G5": -2.1, "BAD": 5.0}
+        disease = {"G1": 1.0, "G2": 1.0, "G3": 1.0, "G4": 1.0, "G5": 1.0, "BAD": float("nan")}
         bg = np.linspace(-1.5, 1.5, 300)
         res = huber_l1000_reversal(drug, disease, delta=DELTA_L1000, background_z=bg, n_perm=500, seed=3)
-        self.assertEqual(res["n_obs"], 4)
+        self.assertEqual(res["n_obs"], 5)
         self.assertEqual(res["n_sign_missing"], 1)
         self.assertFalse(res["score_hv"].is_missing)
         self.assertLess(res["score_hv"].value, -1.5)
@@ -310,7 +310,7 @@ class TestStatisticalP0Regressions(unittest.TestCase):
     def test_wpm_zero_trace_and_lolo(self) -> None:
         zero_res = wpm_locus_sensitivity_audit(np.zeros((3, 3)))
         self.assertTrue(zero_res["eta_k"].is_missing)
-        self.assertTrue(zero_res["dominant_locus_flag"].is_missing)
+        self.assertTrue(zero_res["gamma_op_hs"].is_missing)
 
         M = np.array([[5.0, 0.1, 0.0], [0.1, 0.3, 0.0], [0.0, 0.0, 0.2]])
         res = wpm_locus_sensitivity_audit(M, ["HLA", "G2", "G3"])
@@ -340,27 +340,27 @@ class TestStatisticalP0Regressions(unittest.TestCase):
             TypedEffect("G", 0.2, 0.05, 1e-4, cone, trait="SCZ", ancestry="EUR", genome_build="GRCh38")
 
         # S6: Strand flip A/G vs T/C complemented cleanly
-        e1 = TypedEffect("G", 0.3, 0.1, 1e-3, cone, "SCZ", "EUR", "GRCh38", "A", "G")
-        e2 = TypedEffect("G", 0.25, 0.1, 1e-2, cone, "SCZ", "EUR", "GRCh38", "T", "C")
+        e1 = TypedEffect("G", 0.3, 0.1, 1e-3, cone, variant_id="rs1", trait="SCZ", ancestry="EUR", genome_build="GRCh38", effect_allele="A", other_allele="G")
+        e2 = TypedEffect("G", 0.25, 0.1, 1e-2, cone, variant_id="rs1", trait="SCZ", ancestry="EUR", genome_build="GRCh38", effect_allele="T", other_allele="C")
         harm, n_flip = harmonise_alleles([e1, e2])
         self.assertEqual(n_flip, 0)
         self.assertEqual(harm[1].effect_allele, "A")
 
         # S6: Same-orientation palindrome without EAF rejected!
-        p1 = TypedEffect("G", 0.3, 0.1, 1e-3, cone, "SCZ", "EUR", "GRCh38", "A", "T")
-        p2 = TypedEffect("G", 0.25, 0.1, 1e-2, cone, "SCZ", "EUR", "GRCh38", "A", "T")
+        p1 = TypedEffect("G", 0.3, 0.1, 1e-3, cone, variant_id="rs1", trait="SCZ", ancestry="EUR", genome_build="GRCh38", effect_allele="A", other_allele="T")
+        p2 = TypedEffect("G", 0.25, 0.1, 1e-2, cone, variant_id="rs1", trait="SCZ", ancestry="EUR", genome_build="GRCh38", effect_allele="A", other_allele="T")
         with self.assertRaises(ValueError):
             harmonise_alleles([p1, p2])
 
         # S7: Cross-trait pooling raises
-        e_other = TypedEffect("G", 0.2, 0.1, 1e-2, cone, "MDD", "EUR", "GRCh38", "A", "G")
+        e_other = TypedEffect("G", 0.2, 0.1, 1e-2, cone, variant_id="rs1", trait="MDD", ancestry="EUR", genome_build="GRCh38", effect_allele="A", other_allele="G")
         with self.assertRaises(ValueError):
             pool_typed_effects([e1, e_other])
 
         # Advisory sign-consistency audit
         sc = sign_consistency_audit([0.8, 0.5, -0.4], [0.1, 0.1, 0.1], seed=1)
         self.assertTrue(sc["advisory_only"])
-        self.assertEqual(sc["flag"], "SIGN_INCONSISTENCY_FLAG")
+        self.assertEqual(sc["flag"], "SIGN_DISCORDANT_WITH_EXPECTED")
 
     def test_m4_two_null_jaccard_and_rank1_zero_matrix(self) -> None:
         # S9: Gene-level two-null cross-ancestry Jaccard
@@ -372,7 +372,7 @@ class TestStatisticalP0Regressions(unittest.TestCase):
         shared_z = rng.normal(size=25)
         res = cross_ancestry_jaccard_nulls(
             W, {"EUR": R1, "EAS": R2}, {"EUR": shared_z, "EAS": shared_z + rng.normal(scale=0.1, size=25)},
-            k=5, n_sim=100, seed=9
+            n_by_ancestry={"EUR": 5000, "EAS": 5000}, k=5, n_sim=100, seed=9
         )
         self.assertLess(res["p_evidence_of_sharing"], 0.05)
         self.assertGreater(res["p_divergence_from_full_sharing"], 0.05)

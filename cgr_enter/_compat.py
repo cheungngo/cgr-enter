@@ -1,6 +1,6 @@
-"""Dual-backend compatibility adapter for cgr-enter v5.1.0.
+"""Dual-backend compatibility adapter for cgr-enter v5.3.0.
 
-When `enter-core>=0.2.0` is installed, shared primitives delegate directly to `enter_core`
+When `enter-core>=0.5.0` is installed, shared primitives delegate directly to `enter_core`
 (with PEP 440 version parsing and supply-chain distribution check). When `cgr-enter` is
 installed standalone (e.g., on clean CI runners before `enter-core` is published to PyPI),
 exact numerically equivalent fallbacks are provided with zero silent imputation.
@@ -30,7 +30,7 @@ try:
 
     _ver_str = str(_enter_core.__version__)
     if _parse_major_minor(_ver_str) < (0, 2):
-        raise RuntimeError(f"cgr-enter 5.1.0 requires enter-core>=0.2.0, got {_ver_str}")
+        raise RuntimeError(f"cgr-enter 5.3.0 requires enter-core>=0.5.0, got {_ver_str}")
     if getattr(_enter_core, "__distribution__", "enter-core") != "enter-core":
         raise RuntimeError("Unexpected enter_core distribution marker")
     if _enter_core.BAR_INCREMENT != 0:

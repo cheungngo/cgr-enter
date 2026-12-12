@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict
 
-RUBRIC_VERSION = "5.2.0"
+RUBRIC_VERSION = "5.3.0"
 
 RUBRIC_REGISTRY: Dict[str, str] = {
     "M1.HV@v4": "Per-section ordered tissue-clipped Voronoi + LAD-Huber IRLS with symmetric CR2/Bell-McCaffrey df.",

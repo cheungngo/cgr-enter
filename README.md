@@ -1,4 +1,4 @@
-# `cgr-enter` v5.2.0
+# `cgr-enter` v5.3.0
 
 Formally audited, fail-closed statistical and governance engine for multi-omics, spatial transcriptomics, causal genetics, and LINCS L1000 drug-repurposing pipelines, enforcing the standing evidentiary lock:
 
@@ -24,10 +24,10 @@ PYTHONPATH=. python3 -m cgr_enter.cli lint-ast cgr_enter/
 PYTHONPATH=. python3 reproduce/run_simulations_and_benchmarks.py
 ```
 
-## What's New in v5.2.0 (Promoted from Study 086S & 086S-O Notebooks)
+## What's New in v5.3.0 (Promoted from Study 086S & 086S-O Notebooks)
 
 - **Dual-Backfire Perturbation Screen & CGR v2 5-Pillar Synthesis (`cgr_enter/perturbation.py`):** Added `score_dual_backfire_reversal`, strict `efficacy_gated_pareto_frontier` (requiring `efficacy > 0`, `net_score > 0`, and `not backfire_flag` so negative-efficacy controls never land on the Pareto frontier), `classify_neural_l1000_power` (`ADEQUATE_NEURAL` / `SPARSE_NEURAL` / `CANCER_LINE_ONLY`), and `CGR_V2_PILLAR_MAP` (`cgr-v2.grok.me`).
 - **Donor-Clustered Spatial Wild Bootstrap + BH-FDR (`cgr_enter/spatial.py`):** Added `wild_cluster_bootstrap_paired` and `donor_clustered_spatial_cr2_fdr` for Visium laminar and multiscale donor-section contrasts (`105AvB_v4` / `106AvE_v3` / `spatialLIBD`).
 - **Confounder Residualization, LOGO Polygenicity & Steiger Z (`cgr_enter/meta.py`):** Added `residualize_confounder_signature` (chronic antipsychotic OLS residualization with bootstrap 95% CIs), `leave_one_gene_out_jackknife`, and `steiger_dependent_r_test`.
 - **Multi-Axis Subspace Rank & AFR Decoupling (`cgr_enter/geometry.py`):** Added `gavish_donoho_effective_rank`, `normalized_fragmentation_entropy`, and `afr_ld_decoupling_index` ($1 - r^2_{\text{AFR}}/r^2_{\text{EUR}}$).
-- **Ecosystem Alignment:** Wired cleanly onto `enter-core>=0.4.0` with numerically equivalent standalone fallbacks and aligned with `enter-twas>=1.6.0` (`BAR_INCREMENT = 0`).
+- **Ecosystem Alignment:** Wired cleanly onto `enter-core>=0.5.0` with numerically equivalent standalone fallbacks and aligned with `enter-twas>=1.7.0` (`BAR_INCREMENT = 0`).

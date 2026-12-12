@@ -116,14 +116,14 @@ from cgr_enter.spatial import (
     wild_cluster_bootstrap_paired,
 )
 
-__version__ = "5.2.0"
+__version__ = "5.3.0"
 
 
 ENTER_CORE_COMPAT = {
     "version": __version__,
     "enter_core_version": ENTER_CORE_VERSION,
     "enter_core_wired": ENTER_CORE_WIRED,
-    "shared_with": "enter-twas>=1.6.0",
+    "shared_with": "enter-twas>=1.7.0",
     "l1000_delta": DELTA_L1000,
     "l1000_reversal_sign": "negative",
     "l1000_estimands": ("sign_collapsed", "enter_core_adr003"),
