@@ -3,7 +3,7 @@
 # Live Google Drive audit paths are isolated from tests/fixtures/.
 
 study_id: "CGR_V2_ENTER_PROGRAM"
-version: "4.0.0"
+version: "5.4.0"
 root_anchor: "00_Studies"
 lockfile: "cache_manifest.lock.json"
 sidecar_cache: ".cgr_hash_cache.json"
@@ -63,3 +63,24 @@ caches:
     file_list:
       - "visium/section_manifest.tsv"
       - "visium/tissue_polygons.json"
+
+  z_enter_twas_root:
+    path: "Z_enter_twas"
+    kind: "directory"
+    expected_external: false
+    genome_build: "GRCh38"
+    live_check: "dir_nonempty"
+
+  scz_pseudobulk_106ave_v3:
+    path: "106_scz_epi/106AvE_v3_results/106AvE_v3_meta_pseudobulk_DE_genomewide.csv"
+    kind: "file"
+    expected_external: false
+    genome_build: "GRCh38"
+    live_check: "csv_nonempty_rows"
+
+  chronic_ap_gse66277_v3:
+    path: "097_SCZ_epi/097DvBxB_v1_cache/ap/GSE66277_empirical_AP_DE_v3.csv"
+    kind: "file"
+    expected_external: false
+    genome_build: "GRCh38"
+    live_check: "csv_nonempty_rows"

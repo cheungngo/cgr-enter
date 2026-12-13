@@ -116,3 +116,42 @@ def run_config_audit(
         "unpinned": unpinned_names,
         "missing": missing_names,
     }
+
+
+def bootstrap_colab_study(
+    *,
+    study_id: str,
+    drive_root: str | Path,
+    cache_patterns: tuple[str, ...] = ("*.csv", "*.tsv", "*.parquet"),
+    max_depth: int = 2,
+) -> dict[str, Any]:
+    """Single-call Colab study bootstrapper enforcing BAR_INCREMENT == 0 and bounded FUSE discovery."""
+    from cgr_enter.lifted import BAR_INCREMENT
+    if BAR_INCREMENT != 0:
+        raise RuntimeError(f"Structural audit failure: BAR_INCREMENT={BAR_INCREMENT} != 0")
+    root_p = Path(drive_root)
+    try:
+        from enter_core.governance.paths import bounded_glob as _core_bglob
+        discovered = [str(p) for p in _core_bglob(root_p, list(cache_patterns), max_depth=max_depth)]
+        core_wired = True
+    except Exception:  # noqa: BLE001
+        if max_depth < 0 or max_depth > 2:
+            raise ValueError(f"max_depth must be in [0, 2]; got {max_depth}")
+        prefixes = [""] + (["*/"] if max_depth >= 1 else []) + (["*/*/"] if max_depth >= 2 else [])
+        found: list[str] = []
+        if root_p.exists() and root_p.is_dir():
+            for pref in prefixes:
+                for pat in cache_patterns:
+                    for cand in sorted(root_p.glob(f"{pref}{pat}")):
+                        if cand.is_file():
+                            found.append(str(cand))
+        discovered = found
+        core_wired = False
+    return {
+        "study_id": study_id,
+        "drive_root": str(root_p),
+        "bar_increment": BAR_INCREMENT,
+        "enter_core_wired": core_wired,
+        "n_discovered_files": len(discovered),
+        "discovered_files": discovered,
+    }

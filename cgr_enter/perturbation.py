@@ -208,3 +208,146 @@ def score_dual_backfire_reversal(
         reverse=True,
     )
     return rows
+
+
+def score_cgr_v2_live_stacks(
+    *,
+    pillar_aliases: dict[str, list[str]],
+    cns_records: list[dict[str, Any]],
+    hepatic_records: list[dict[str, Any]],
+    stack_definitions: dict[str, list[str]],
+    benchmark_profiles: dict[str, tuple[float, float]] | None = None,
+) -> dict[str, Any]:
+    """Score single agents and multi-pillar stacks with strict row-level provenance.
+
+    Delegates to ``enter_core.perturbation.sigcom_client`` when wired; otherwise computes
+    empirical median agent scores and ``LIVE_SIGCOM_COMPOSITE(k/m)`` stack scores directly.
+    """
+    try:
+        from enter_core.perturbation.sigcom_client import (
+            aggregate_stack_live_scores as _core_agg,
+            match_pert_scores_to_agents as _core_match,
+        )
+        matched = _core_match(
+            pillar_aliases=pillar_aliases,
+            cns_records=cns_records,
+            hepatic_records=hepatic_records,
+            benchmark_profiles=benchmark_profiles,
+        )
+        by_agent = {m.agent: m for m in matched}
+        stacks = []
+        for sname, comps in stack_definitions.items():
+            fb = benchmark_profiles[sname] if (benchmark_profiles is not None and sname in benchmark_profiles) else (float("nan"), float("nan"))
+            stacks.append(
+                _core_agg(
+                    stack_name=sname,
+                    components=comps,
+                    agent_scores=by_agent,
+                    fallback_cns_z=fb[0],
+                    fallback_hep_z=fb[1],
+                )
+            )
+        return {
+            "agents": [
+                {
+                    "agent": m.agent,
+                    "cns_efficacy_z": m.cns_efficacy_z,
+                    "hepatic_backfire_z": m.hepatic_backfire_z,
+                    "n_cns_hits": m.n_cns_hits,
+                    "n_neural_hits": m.n_neural_hits,
+                    "n_hepatic_hits": m.n_hepatic_hits,
+                    "provenance": m.provenance,
+                }
+                for m in matched
+            ],
+            "stacks": [
+                {
+                    "agent": s.agent,
+                    "cns_efficacy_z": s.cns_efficacy_z,
+                    "hepatic_backfire_z": s.hepatic_backfire_z,
+                    "n_cns_hits": s.n_cns_hits,
+                    "n_neural_hits": s.n_neural_hits,
+                    "n_hepatic_hits": s.n_hepatic_hits,
+                    "provenance": s.provenance,
+                }
+                for s in stacks
+            ],
+        }
+    except Exception:  # noqa: BLE001
+        import math as _m
+        import numpy as _np
+
+        neural_lines = {"NPC", "NEU", "SHSY5Y", "SKNSH", "GI1", "LN229"}
+        agents_out = []
+        by_agent_dict: dict[str, dict[str, Any]] = {}
+        for agent, aliases in pillar_aliases.items():
+            aset = {a.strip().lower() for a in aliases if a.strip()} | {agent.strip().lower()}
+            cns_vals, hep_vals = [], []
+            n_neu = 0
+            for r in cns_records:
+                pn = str(r["pert_name"]).strip().lower() if "pert_name" in r else ""
+                if pn and any(a in pn or pn in a for a in aset):
+                    sc = float(r["score"]) if "score" in r else float("nan")
+                    if _m.isfinite(sc):
+                        cns_vals.append(sc)
+                        if "cell_line" in r and str(r["cell_line"]).upper() in neural_lines:
+                            n_neu += 1
+            for r in hepatic_records:
+                pn = str(r["pert_name"]).strip().lower() if "pert_name" in r else ""
+                if pn and any(a in pn or pn in a for a in aset):
+                    sc = float(r["score"]) if "score" in r else float("nan")
+                    if _m.isfinite(sc):
+                        hep_vals.append(sc)
+            if cns_vals:
+                cz = float(_np.median(_np.asarray(cns_vals, dtype=float)))
+                hz = float(_np.median(_np.asarray(hep_vals, dtype=float))) if hep_vals else float("nan")
+                prov = "LIVE_SIGCOM_L1000"
+            elif benchmark_profiles is not None and agent in benchmark_profiles:
+                cz, hz = benchmark_profiles[agent]
+                prov = "BENCHMARK_FALLBACK"
+            else:
+                cz, hz, prov = float("nan"), float("nan"), "MISSING_NO_L1000_MATCH"
+            rec = {
+                "agent": agent,
+                "cns_efficacy_z": cz,
+                "hepatic_backfire_z": hz,
+                "n_cns_hits": len(cns_vals),
+                "n_neural_hits": n_neu,
+                "n_hepatic_hits": len(hep_vals),
+                "provenance": prov,
+            }
+            agents_out.append(rec)
+            by_agent_dict[agent] = rec
+
+        stacks_out = []
+        for sname, comps in stack_definitions.items():
+            live_c, live_h = [], []
+            nh_c, nh_n, nh_h, matched_k = 0, 0, 0, 0
+            for comp in comps:
+                if comp in by_agent_dict and by_agent_dict[comp]["provenance"] == "LIVE_SIGCOM_L1000":
+                    matched_k += 1
+                    live_c.append(by_agent_dict[comp]["cns_efficacy_z"])
+                    nh_c += by_agent_dict[comp]["n_cns_hits"]
+                    nh_n += by_agent_dict[comp]["n_neural_hits"]
+                    nh_h += by_agent_dict[comp]["n_hepatic_hits"]
+                    if _m.isfinite(by_agent_dict[comp]["hepatic_backfire_z"]):
+                        live_h.append(by_agent_dict[comp]["hepatic_backfire_z"])
+            fb = benchmark_profiles[sname] if (benchmark_profiles is not None and sname in benchmark_profiles) else (float("nan"), float("nan"))
+            if matched_k > 0:
+                cz = float(_np.mean(_np.asarray(live_c, dtype=float)))
+                hz = float(_np.mean(_np.asarray(live_h, dtype=float))) if live_h else fb[1]
+                prov = f"LIVE_SIGCOM_COMPOSITE({matched_k}/{len(comps)})"
+            else:
+                cz, hz, prov = fb[0], fb[1], "BENCHMARK_FALLBACK"
+            stacks_out.append(
+                {
+                    "agent": sname,
+                    "cns_efficacy_z": cz,
+                    "hepatic_backfire_z": hz,
+                    "n_cns_hits": nh_c,
+                    "n_neural_hits": nh_n,
+                    "n_hepatic_hits": nh_h,
+                    "provenance": prov,
+                }
+            )
+        return {"agents": agents_out, "stacks": stacks_out}

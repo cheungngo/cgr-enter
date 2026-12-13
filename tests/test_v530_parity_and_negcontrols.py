@@ -17,9 +17,9 @@ from cgr_enter import (
 
 class TestV530UpgradesAndParity(unittest.TestCase):
     def test_version_and_compat_table(self) -> None:
-        self.assertEqual(cgr_enter.__version__, "5.3.0")
+        self.assertEqual(cgr_enter.__version__, "5.4.0")
         self.assertEqual(BAR_INCREMENT, 0)
-        self.assertEqual(ENTER_CORE_COMPAT["version"], "5.3.0")
+        self.assertEqual(ENTER_CORE_COMPAT["version"], "5.4.0")
         self.assertIn("Memantine_NMDAR_Mod", CGR_V2_PILLAR_MAP)
 
     def test_dual_backfire_missing_panel_fails_closed(self) -> None:

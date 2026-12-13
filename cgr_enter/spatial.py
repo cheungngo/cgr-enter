@@ -905,3 +905,54 @@ def donor_clustered_spatial_cr2_fdr(
         if "fdr_cr2" not in r:
             r["fdr_cr2"] = LiftedValue.missing(MissingReason.NOT_EVALUATED)
     return rows
+
+
+def pivot_visium_spatiallibd_donor_contrast(
+    rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Pivot long-format spatialLIBD records into donor-level superficial - deep contrast."""
+    try:
+        from enter_core.spatial.visium_io import pivot_spatiallibd_long_to_donor_contrast as _core_piv
+        out = _core_piv(rows)
+        return {
+            "donors": list(out.donors),
+            "delta_lam": out.delta_lam,
+            "superficial_mean": out.superficial_mean,
+            "deep_mean": out.deep_mean,
+            "n_donors": out.n_donors,
+            "n_rows_used": out.n_rows_used,
+        }
+    except Exception:  # noqa: BLE001
+        from collections import defaultdict
+        sup_set = {"LAYER1", "LAYER2", "LAYER3", "L1", "L2", "L3", "L2/3"}
+        deep_set = {"LAYER4", "LAYER5", "LAYER6", "L4", "L5", "L6", "L5/6"}
+        sup_d: dict[str, list[float]] = defaultdict(list)
+        deep_d: dict[str, list[float]] = defaultdict(list)
+        used = 0
+        for row in rows:
+            donor = next((str(row[k]).strip() for k in ("BrNum", "donor_id", "donor", "sample_id") if k in row and row[k]), "")
+            layer = next((str(row[k]).strip().upper().replace(" ", "") for k in ("spatialLIBD", "layer", "layer_guess") if k in row and row[k]), "")
+            score = float("nan")
+            for sk in ("score", "value", "expr", "z_score", "delta_lam"):
+                if sk in row and row[sk] is not None:
+                    try:
+                        score = float(row[sk])
+                        break
+                    except (TypeError, ValueError):
+                        pass
+            if donor and math.isfinite(score):
+                if layer in sup_set:
+                    sup_d[donor].append(score); used += 1
+                elif layer in deep_set:
+                    deep_d[donor].append(score); used += 1
+        donors = sorted(set(sup_d.keys()) & set(deep_d.keys()))
+        sup_m = np.array([float(np.mean(sup_d[d])) for d in donors], dtype=float)
+        deep_m = np.array([float(np.mean(deep_d[d])) for d in donors], dtype=float)
+        return {
+            "donors": donors,
+            "delta_lam": sup_m - deep_m,
+            "superficial_mean": sup_m,
+            "deep_mean": deep_m,
+            "n_donors": len(donors),
+            "n_rows_used": used,
+        }

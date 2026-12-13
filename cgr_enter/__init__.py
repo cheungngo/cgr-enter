@@ -116,7 +116,7 @@ from cgr_enter.spatial import (
     wild_cluster_bootstrap_paired,
 )
 
-__version__ = "5.3.0"
+__version__ = "5.4.0"
 
 
 ENTER_CORE_COMPAT = {
