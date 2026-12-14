@@ -248,7 +248,7 @@ class TestMetaAndAcatV4(unittest.TestCase):
         res = acat_from_z([50.0, 2.0])
         self.assertTrue(math.isfinite(res["log_p_meta"]) and res["log_p_meta"] < -1000.0)
         js = dumps_strict(res)
-        self.assertIn("M2.ACAT@v4", js)
+        self.assertIn("M2.ACAT@v6", js)
 
     def test_11_acat_from_logp_high_T_precision(self) -> None:
         res = acat_from_logp([math.log(1e-12)])
@@ -259,7 +259,7 @@ class TestMetaAndAcatV4(unittest.TestCase):
         with self.assertRaises(ValueError):
             acat_combine([0.05, 0.1], weights=[-1.0, 2.0])
         res = acat_combine([0.01, 0.2])
-        self.assertEqual(res["rubric"]["basis_id"], "M2.ACAT@v4")
+        self.assertEqual(res["rubric"]["basis_id"], "M2.ACAT@v6")
 
     def test_13_frame_perturbed_stouffer_unbounded_flag_and_weyl_inequality(self) -> None:
         sig = np.array([[1.0, 0.3], [0.3, 1.0]])

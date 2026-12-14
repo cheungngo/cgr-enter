@@ -25,12 +25,12 @@ from cgr_enter import (
 
 class TestCgrEnterV520(unittest.TestCase):
     def test_version_and_pillars(self) -> None:
-        self.assertEqual(cgr_enter.__version__, "5.4.0")
+        self.assertEqual(cgr_enter.__version__, "6.0.0")
         self.assertEqual(BAR_INCREMENT, 0)
         self.assertEqual(CGR_V2_PILLAR_MAP["Memantine_NMDAR_Mod"], "P1_Glutamate_NMDAR")
         self.assertEqual(classify_neural_l1000_power(4), "ADEQUATE_NEURAL")
         self.assertEqual(classify_neural_l1000_power(1), "SPARSE_NEURAL")
-        self.assertEqual(classify_neural_l1000_power(0), "CANCER_LINE_ONLY")
+        self.assertEqual(classify_neural_l1000_power(0), "NO_NEURAL_SIGNATURES")
 
     def test_dual_backfire_and_gated_pareto(self) -> None:
         panel = {
@@ -51,8 +51,8 @@ class TestCgrEnterV520(unittest.TestCase):
         self.assertLess(res["p_boot"].value, 0.05)
 
         fdr_rows = donor_clustered_spatial_cr2_fdr(
-            {"MTOR_NRXN2": [2.2, 2.5, 2.1, 2.6, 2.3, 2.4], "NULL_CTRL": [0.1, -0.2, 0.15, -0.1, 0.05, -0.05]},
-            n_boot=300,
+            {"MTOR_NRXN2": [2.2, 2.5, 2.1, 2.6, 2.3, 2.4, 2.25, 2.45], "NULL_CTRL": [0.1, -0.2, 0.15, -0.1, 0.05, -0.05, 0.02, -0.03]},
+            n_boot=1000,
             seed=42,
         )
         by_f = {r["feature"]: r for r in fdr_rows}

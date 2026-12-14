@@ -476,3 +476,130 @@ def sign_consistency_audit(
         "flag": "SIGN_DISCORDANT_WITH_EXPECTED" if p_discord > 0.5 else "SIGN_CONSISTENT_WITH_EXPECTED",
         "advisory_only": True,
     }
+
+
+class DomainCompatibility(str, Enum):
+    """Operation-specific domain compatibility outcome (v6.0.0)."""
+
+    COMPATIBLE = "compatible"
+    COMPATIBLE_WITH_HARMONIZATION = "compatible_with_harmonization"
+    TEST_LEVEL_ONLY = "test_level_only"
+    INCOMPATIBLE = "incompatible"
+
+
+@dataclass(frozen=True)
+class VariantKey:
+    """Canonical genomic variant key."""
+
+    chrom: str
+    pos: int
+    ref: str
+    alt: str
+    genome_build: str = "GRCh38"
+
+    def __post_init__(self) -> None:
+        if not self.chrom or self.pos <= 0 or not self.ref or not self.alt or not self.genome_build:
+            raise ValueError("VariantKey requires non-empty chrom, positive pos, ref, alt, and genome_build.")
+
+
+@dataclass(frozen=True)
+class EvidenceDomain:
+    """Explicit biological, genetic, and statistical domain descriptor (v6.0.0)."""
+
+    compartment: Compartment
+    stage: Stage
+    polarity: Polarity
+    layer: MolecularLayer
+    trait: str
+    ancestry: str
+    genome_build: str = "GRCh38"
+    effect_scale: str = "VARIANT_LEVEL"
+    unit: str = "SD"
+    cohort_id: Optional[str] = None
+
+
+def assess_operation_compatibility(
+    left: EvidenceDomain,
+    right: EvidenceDomain,
+    operation: str,
+    *,
+    allow_compartment_containment: bool = False,
+) -> Dict[str, Any]:
+    """Assess operation-specific domain compatibility between two evidence domains (v6.0.0).
+
+    Supported operations:
+    - ``effect_pooling``: requires matching trait, ancestry, genome_build, scale, unit, layer,
+      stage, polarity, and compatible compartment.
+    - ``p_value_combination``: allows cross-layer or cross-unit combination at test level only
+      (``TEST_LEVEL_ONLY``) when base biological domain matches.
+    - ``sign_concordance``: requires matching trait, polarity, and compatible compartment/stage.
+    - ``cross_ancestry_comparison``: explicitly permits different ancestries on same trait/layer/build.
+    - ``replication_check``: requires distinct non-empty ``cohort_id`` alongside matching trait/layer/polarity.
+    """
+    valid_ops = {
+        "effect_pooling",
+        "p_value_combination",
+        "sign_concordance",
+        "cross_ancestry_comparison",
+        "replication_check",
+    }
+    if operation not in valid_ops:
+        raise ValueError(f"Unsupported operation {operation!r}; expected one of {sorted(valid_ops)}.")
+
+    reasons: List[str] = []
+    comp_ok = compartments_compatible(left.compartment, right.compartment, allow_compartment_containment)
+    if not comp_ok:
+        reasons.append(f"compartment_mismatch:{left.compartment.name}!={right.compartment.name}")
+    if left.stage != right.stage:
+        reasons.append(f"stage_mismatch:{left.stage.name}!={right.stage.name}")
+    if left.polarity != right.polarity:
+        reasons.append(f"polarity_mismatch:{left.polarity.name}!={right.polarity.name}")
+    if left.trait != right.trait:
+        reasons.append(f"trait_mismatch:{left.trait}!={right.trait}")
+    if left.genome_build != right.genome_build:
+        reasons.append(f"genome_build_mismatch:{left.genome_build}!={right.genome_build}")
+
+    if operation == "effect_pooling":
+        if left.ancestry != right.ancestry:
+            reasons.append(f"ancestry_mismatch:{left.ancestry}!={right.ancestry}")
+        if left.layer != right.layer:
+            reasons.append(f"layer_mismatch:{left.layer.name}!={right.layer.name}")
+        if left.effect_scale != right.effect_scale:
+            reasons.append(f"effect_scale_mismatch:{left.effect_scale}!={right.effect_scale}")
+        if left.unit != right.unit:
+            reasons.append(f"unit_mismatch:{left.unit}!={right.unit}")
+        status = DomainCompatibility.COMPATIBLE if not reasons else DomainCompatibility.INCOMPATIBLE
+    elif operation == "p_value_combination":
+        if reasons:
+            status = DomainCompatibility.INCOMPATIBLE
+        elif left.layer != right.layer or left.unit != right.unit or left.effect_scale != right.effect_scale:
+            reasons.append("cross_layer_or_unit_test_level_only")
+            status = DomainCompatibility.TEST_LEVEL_ONLY
+        else:
+            status = DomainCompatibility.COMPATIBLE
+    elif operation == "sign_concordance":
+        status = DomainCompatibility.COMPATIBLE if not reasons else DomainCompatibility.INCOMPATIBLE
+    elif operation == "cross_ancestry_comparison":
+        if left.layer != right.layer:
+            reasons.append(f"layer_mismatch:{left.layer.name}!={right.layer.name}")
+        if reasons:
+            status = DomainCompatibility.INCOMPATIBLE
+        elif left.ancestry != right.ancestry:
+            status = DomainCompatibility.COMPATIBLE_WITH_HARMONIZATION
+        else:
+            status = DomainCompatibility.COMPATIBLE
+    else:  # replication_check
+        if left.layer != right.layer:
+            reasons.append(f"layer_mismatch:{left.layer.name}!={right.layer.name}")
+        if not left.cohort_id or not right.cohort_id:
+            reasons.append("missing_cohort_id_for_independence_verification")
+        elif left.cohort_id == right.cohort_id:
+            reasons.append(f"non_independent_same_cohort:{left.cohort_id}")
+        status = DomainCompatibility.COMPATIBLE if not reasons else DomainCompatibility.INCOMPATIBLE
+
+    return {
+        "operation": operation,
+        "compatibility": status,
+        "reasons": tuple(reasons),
+        "compatible": status != DomainCompatibility.INCOMPATIBLE,
+    }

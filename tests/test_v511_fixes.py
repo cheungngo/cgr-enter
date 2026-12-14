@@ -21,11 +21,11 @@ from cgr_enter import (
 
 class TestV511Fixes(unittest.TestCase):
     def test_version_and_bar_increment(self) -> None:
-        self.assertEqual(__version__, "5.4.0")
+        self.assertEqual(__version__, "6.0.0")
         self.assertEqual(BAR_INCREMENT, 0)
 
     def test_check_h1_to_h2_promotion_n_heidi_snps_none_no_crash(self) -> None:
-        res = check_h1_to_h2_promotion(
+        res = check_h1_to_h2_promotion(association_passed=True, 
             f_stat=71.35,
             p_heidi=0.392,
             pp_h4=0.986,
@@ -40,7 +40,7 @@ class TestV511Fixes(unittest.TestCase):
         self.assertEqual(res.bar_increment, 0)
 
     def test_check_h1_to_h2_promotion_passes_when_n_heidi_sufficient(self) -> None:
-        res = check_h1_to_h2_promotion(
+        res = check_h1_to_h2_promotion(association_passed=True, 
             f_stat=71.35,
             p_heidi=0.392,
             pp_h4=0.986,

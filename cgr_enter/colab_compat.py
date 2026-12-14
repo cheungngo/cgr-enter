@@ -130,11 +130,15 @@ def bootstrap_colab_study(
     if BAR_INCREMENT != 0:
         raise RuntimeError(f"Structural audit failure: BAR_INCREMENT={BAR_INCREMENT} != 0")
     root_p = Path(drive_root)
+    _core_bglob = None
     try:
         from enter_core.governance.paths import bounded_glob as _core_bglob
+    except ImportError:
+        _core_bglob = None
+    if _core_bglob is not None:
         discovered = [str(p) for p in _core_bglob(root_p, list(cache_patterns), max_depth=max_depth)]
         core_wired = True
-    except Exception:  # noqa: BLE001
+    else:
         if max_depth < 0 or max_depth > 2:
             raise ValueError(f"max_depth must be in [0, 2]; got {max_depth}")
         prefixes = [""] + (["*/"] if max_depth >= 1 else []) + (["*/*/"] if max_depth >= 2 else [])

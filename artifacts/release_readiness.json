@@ -1,0 +1,16 @@
+{
+  "bar_increment": 0,
+  "checks": {
+    "acat_extreme_tail_oracle": true,
+    "ast_guard_clean": true,
+    "cr2_low_rank_exact_agreement": true,
+    "hierarchical_selective_fdr_controlled": true,
+    "logo_sign_reversal_guard": true,
+    "paired_bootstrap_null_calibrated": true,
+    "promotion_fail_closed": true
+  },
+  "package": "cgr-enter",
+  "profile": "smoke",
+  "release_ready": true,
+  "version": "6.0.0"
+}

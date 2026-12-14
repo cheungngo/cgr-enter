@@ -1,14 +1,22 @@
-"""CGR v2 Dual-Backfire Perturbation Screen, Efficacy-Gated Pareto & 5-Pillar Mapping.
+"""CGR v2 Dual-Backfire Perturbation Screen, Eligible Signature Pareto & 5-Pillar Mapping (v6.0.0).
 
-v5.3.0: Narrow ImportError delegation to ``enter_core.perturbation`` (>=0.5.0),
-fail-closed missing backfire panels (MISS != 0.0), pre-filtered Pareto dominance,
-and Study 086 pillar mapping factored into ``cgr_enter.presets.study_086``.
+v6.0.0 upgrades:
+- Replaces power/coverage conflation with ``NeuralSignatureCoverage`` and
+  ``classify_neural_signature_coverage`` (preserving deprecated ``classify_neural_l1000_power``).
+- Enforces strict boolean validation on ``backfire_flags`` in ``eligible_signature_pareto_frontier``
+  and ``efficacy_gated_pareto_frontier`` (rejecting strings like ``"False"``, ``None``, or ints).
+- Removes internal rounding in ``score_dual_backfire_reversal`` and adds explicit computational
+  non-claim scope fields (``clinical_efficacy_established=False``, etc.).
+- Replaces broad ``except Exception`` with narrow ``ImportError`` delegation in
+  ``score_cgr_v2_live_stacks``.
 """
 
 from __future__ import annotations
 
+from enum import Enum
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+import warnings
 
 import numpy as np
 
@@ -17,49 +25,114 @@ from cgr_enter.lifted import BAR_INCREMENT, LiftedValue, MissingReason
 from cgr_enter.presets.study_086 import CGR_V2_PILLAR_MAP
 
 
+class NeuralSignatureCoverage(str, Enum):
+    """Explicit signature-count coverage classification for LINCS L1000 neural cell lines."""
+
+    ADEQUATE_NEURAL_COVERAGE = "ADEQUATE_NEURAL_COVERAGE"
+    SPARSE_NEURAL_COVERAGE = "SPARSE_NEURAL_COVERAGE"
+    NO_NEURAL_SIGNATURES = "NO_NEURAL_SIGNATURES"
+    UNOBSERVED_COVERAGE = "UNOBSERVED_COVERAGE"
+
+
+class ParetoDisposition(str, Enum):
+    """Explicit per-candidate disposition for eligible-signature Pareto screening."""
+
+    PARETO_OPTIMAL = "PARETO_OPTIMAL"
+    DOMINATED = "DOMINATED"
+    DISQUALIFIED_BACKFIRE = "DISQUALIFIED_BACKFIRE"
+    DISQUALIFIED_NON_POSITIVE_REVERSAL = "DISQUALIFIED_NON_POSITIVE_REVERSAL"
+    DISQUALIFIED_NON_POSITIVE_NET = "DISQUALIFIED_NON_POSITIVE_NET"
+    INCOMPLETE_SCREEN = "INCOMPLETE_SCREEN"
+    INVALID_INPUT = "INVALID_INPUT"
+
+
+def classify_neural_signature_coverage(
+    n_sigs_neural: Optional[int],
+    *,
+    adequate_threshold: int = 3,
+) -> NeuralSignatureCoverage:
+    """Classify LINCS L1000 neural cell-line signature coverage without conflating count with power."""
+    if n_sigs_neural is None:
+        return NeuralSignatureCoverage.UNOBSERVED_COVERAGE
+    if isinstance(n_sigs_neural, bool) or not isinstance(n_sigs_neural, (int, np.integer)):
+        raise TypeError(f"n_sigs_neural must be a non-negative integer or None, got {type(n_sigs_neural).__name__}.")
+    n_val = int(n_sigs_neural)
+    if n_val < 0:
+        raise ValueError(f"n_sigs_neural must be non-negative, got {n_val}.")
+    if adequate_threshold < 1:
+        raise ValueError("adequate_threshold must be >= 1.")
+    if n_val >= adequate_threshold:
+        return NeuralSignatureCoverage.ADEQUATE_NEURAL_COVERAGE
+    if n_val >= 1:
+        return NeuralSignatureCoverage.SPARSE_NEURAL_COVERAGE
+    return NeuralSignatureCoverage.NO_NEURAL_SIGNATURES
+
+
 def classify_neural_l1000_power(n_sigs_neural: int) -> str:
-    """Classify LINCS L1000 neural cell-line (NPC/NEU/SHSY5Y) statistical power."""
-    if n_sigs_neural >= 3:
+    """Deprecated alias for :func:`classify_neural_signature_coverage`.
+
+    Emits a ``DeprecationWarning`` because signature count measures coverage, not statistical power.
+    """
+    warnings.warn(
+        "classify_neural_l1000_power is deprecated in v6.0.0; use classify_neural_signature_coverage instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    cov = classify_neural_signature_coverage(n_sigs_neural)
+    if cov == NeuralSignatureCoverage.ADEQUATE_NEURAL_COVERAGE:
         return "ADEQUATE_NEURAL"
-    if n_sigs_neural >= 1:
+    if cov == NeuralSignatureCoverage.SPARSE_NEURAL_COVERAGE:
         return "SPARSE_NEURAL"
-    return "CANCER_LINE_ONLY"
+    return "NO_NEURAL_SIGNATURES"
 
 
-def efficacy_gated_pareto_frontier(
-    efficacies: Sequence[float],
+def eligible_signature_pareto_frontier(
+    reversal_scores: Sequence[float],
     penalties: Sequence[Optional[float]],
     net_scores: Sequence[Optional[float]],
     backfire_flags: Sequence[bool],
-) -> Tuple[bool, ...]:
-    """Strict efficacy-gated Pareto optimality (requires efficacy > 0, net > 0, not backfire).
+) -> Dict[str, Any]:
+    """Strict computational signature-reversal Pareto frontier with explicit dispositions (v6.0.0).
 
-    Disqualified or toxic candidates are filtered out BEFORE dominance checks so
-    they can never knock a safe candidate off the Pareto frontier.
+    - Rejects non-boolean entries in ``backfire_flags`` (e.g. ``"False"``, ``None``, ``0``, ``1``).
+    - Filters disqualified or incomplete candidates BEFORE dominance checks so they can never
+      dominate an eligible candidate.
     """
-    if ENTER_CORE_WIRED:
-        try:
-            from enter_core.perturbation import efficacy_gated_pareto_frontier as _ec_pareto
-        except ImportError:
-            _ec_pareto = None
-        if _ec_pareto is not None:
-            return tuple(_ec_pareto(efficacies, penalties, net_scores, backfire_flags))
-
-    n = len(efficacies)
+    n = len(reversal_scores)
     if not (len(penalties) == n and len(net_scores) == n and len(backfire_flags) == n):
         raise ValueError("Input sequences must have equal length.")
 
     eligible_idx: List[int] = []
     parsed: List[Tuple[float, float, float, bool]] = []
+    dispositions: List[ParetoDisposition] = [ParetoDisposition.INVALID_INPUT] * n
+
     for i in range(n):
+        bf_raw = backfire_flags[i]
+        if not isinstance(bf_raw, (bool, np.bool_)):
+            raise TypeError(
+                f"backfire_flags[{i}] must be a strict bool, got {type(bf_raw).__name__} ({bf_raw!r})."
+            )
+        bfi = bool(bf_raw)
         pi_raw, ni_raw = penalties[i], net_scores[i]
         if pi_raw is None or ni_raw is None:
             parsed.append((math.nan, math.nan, math.nan, True))
+            dispositions[i] = ParetoDisposition.INCOMPLETE_SCREEN
             continue
-        ei, pi, ni, bfi = float(efficacies[i]), float(pi_raw), float(ni_raw), bool(backfire_flags[i])
+        ei, pi, ni = float(reversal_scores[i]), float(pi_raw), float(ni_raw)
         parsed.append((ei, pi, ni, bfi))
-        if math.isfinite(ei) and math.isfinite(pi) and math.isfinite(ni) and (not bfi) and ei > 0.0 and ni > 0.0:
-            eligible_idx.append(i)
+        if not (math.isfinite(ei) and math.isfinite(pi) and math.isfinite(ni)):
+            dispositions[i] = ParetoDisposition.INVALID_INPUT
+            continue
+        if bfi:
+            dispositions[i] = ParetoDisposition.DISQUALIFIED_BACKFIRE
+            continue
+        if ei <= 0.0:
+            dispositions[i] = ParetoDisposition.DISQUALIFIED_NON_POSITIVE_REVERSAL
+            continue
+        if ni <= 0.0:
+            dispositions[i] = ParetoDisposition.DISQUALIFIED_NON_POSITIVE_NET
+            continue
+        eligible_idx.append(i)
 
     out = [False] * n
     for i in eligible_idx:
@@ -70,7 +143,50 @@ def efficacy_gated_pareto_frontier(
             if j != i
         )
         out[i] = not dom
-    return tuple(out)
+        dispositions[i] = ParetoDisposition.PARETO_OPTIMAL if out[i] else ParetoDisposition.DOMINATED
+
+    return {
+        "pareto_optimal": tuple(out),
+        "dispositions": tuple(dispositions),
+        "n_eligible": len(eligible_idx),
+        "n_pareto_optimal": int(sum(out)),
+        "bar_increment": BAR_INCREMENT,
+    }
+
+
+def efficacy_gated_pareto_frontier(
+    efficacies: Sequence[float],
+    penalties: Sequence[Optional[float]],
+    net_scores: Sequence[Optional[float]],
+    backfire_flags: Sequence[bool],
+) -> Tuple[bool, ...]:
+    """Strict gated Pareto optimality returning ``Tuple[bool, ...]`` (delegates to v6.0.0 engine)."""
+    # Validate strict booleans before optional enter_core delegation
+    for i, bf_raw in enumerate(backfire_flags):
+        if not isinstance(bf_raw, (bool, np.bool_)):
+            raise TypeError(
+                f"backfire_flags[{i}] must be a strict bool, got {type(bf_raw).__name__} ({bf_raw!r})."
+            )
+    if ENTER_CORE_WIRED:
+        try:
+            from enter_core.perturbation import efficacy_gated_pareto_frontier as _ec_pareto
+        except ImportError:
+            _ec_pareto = None
+        if _ec_pareto is not None:
+            return tuple(_ec_pareto(efficacies, penalties, net_scores, backfire_flags))
+
+    return eligible_signature_pareto_frontier(efficacies, penalties, net_scores, backfire_flags)["pareto_optimal"]
+
+
+def _non_claim_metadata() -> Dict[str, Any]:
+    return {
+        "analysis_scope": "COMPUTATIONAL_SIGNATURE_SCREEN_ONLY",
+        "clinical_efficacy_established": False,
+        "clinical_safety_established": False,
+        "causal_mechanism_established": False,
+        "therapeutic_recommendation": False,
+        "bar_increment": BAR_INCREMENT,
+    }
 
 
 def score_dual_backfire_reversal(
@@ -85,12 +201,11 @@ def score_dual_backfire_reversal(
     seed: int = 86052,
     pillar_map: Optional[Mapping[str, str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Score compound reversal with dual backfire guards, sign-flip perm-p, and gated Pareto.
+    """Score compound transcriptional reversal with dual backfire guards and gated Pareto (v6.0.0).
 
-    When either backfire panel is unmeasured, ``total_backfire_penalty`` is ``None``,
-    ``net_guarded_score`` is ``LiftedValue.missing(NOT_EVALUATED)``,
-    ``backfire_screen_complete`` is ``False``, and ``pareto_optimal`` is ``False``
-    (preserving MISS != 0.0).
+    - Full IEEE-754 precision (no internal rounding).
+    - Preserves ``MISS != 0.0`` when either backfire panel is unmeasured.
+    - Explicitly tags every row with computational non-claim scope metadata.
     """
     pmap = CGR_V2_PILLAR_MAP if pillar_map is None else pillar_map
     rng = np.random.default_rng(seed)
@@ -118,6 +233,9 @@ def score_dual_backfire_reversal(
                     "efficacy_restore_z": LiftedValue.observed(r.efficacy_restore_z.unwrap())
                     if not r.efficacy_restore_z.is_missing
                     else LiftedValue.missing(MissingReason.NOT_EVALUATED),
+                    "reversal_score_z": LiftedValue.observed(r.efficacy_restore_z.unwrap())
+                    if not r.efficacy_restore_z.is_missing
+                    else LiftedValue.missing(MissingReason.NOT_EVALUATED),
                     "backfire_inflam_z": LiftedValue.observed(r.backfire_inflam_z.unwrap())
                     if not r.backfire_inflam_z.is_missing
                     else LiftedValue.missing(MissingReason.NOT_EVALUATED),
@@ -134,7 +252,7 @@ def score_dual_backfire_reversal(
                     if not r.perm_p_efficacy.is_missing
                     else LiftedValue.missing(MissingReason.NOT_EVALUATED),
                     "pareto_optimal": r.pareto_optimal,
-                    "bar_increment": BAR_INCREMENT,
+                    **_non_claim_metadata(),
                 }
                 for r in ec_rows
             ]
@@ -156,8 +274,8 @@ def score_dual_backfire_reversal(
         )
         if screen_complete:
             assert inf_z is not None and ltp_bf is not None
-            pen: Optional[float] = round(max(0.0, inf_z) + max(0.0, ltp_bf), 4)
-            net_val = round(eff_z - penalty_weight * pen, 4)
+            pen: Optional[float] = float(max(0.0, inf_z) + max(0.0, ltp_bf))
+            net_val = float(eff_z - penalty_weight * pen)
             net_lv = LiftedValue.observed(net_val)
             net_for_pareto: Optional[float] = net_val
         else:
@@ -168,19 +286,21 @@ def score_dual_backfire_reversal(
         if n_perm >= 50:
             signs = rng.choice(np.array([-1.0, 1.0]), size=(n_perm, len(up_vals)))
             null_z = np.sum(signs * np.asarray(up_vals, dtype=float)[None, :], axis=1) / math.sqrt(len(up_vals))
-            p_lv = LiftedValue.observed(round(float((1 + int(np.sum(null_z >= eff_z))) / (n_perm + 1)), 5))
+            p_lv = LiftedValue.observed(float((1 + int(np.sum(null_z >= eff_z))) / (n_perm + 1)))
         else:
             p_lv = LiftedValue.missing(MissingReason.NOT_EVALUATED)
+        eff_lv = LiftedValue.observed(eff_z)
         rows.append(
             {
                 "compound": str(comp),
                 "cgr_v2_pillar": pmap.get(str(comp), "Other"),
                 "n_target_genes": len(up_vals),
-                "efficacy_restore_z": LiftedValue.observed(round(eff_z, 4)),
-                "backfire_inflam_z": LiftedValue.observed(round(inf_z, 4))
+                "efficacy_restore_z": eff_lv,
+                "reversal_score_z": eff_lv,
+                "backfire_inflam_z": LiftedValue.observed(inf_z)
                 if inf_z is not None
                 else LiftedValue.missing(MissingReason.NOT_EVALUATED),
-                "backfire_ltp_suppress_z": LiftedValue.observed(round(ltp_bf, 4))
+                "backfire_ltp_suppress_z": LiftedValue.observed(ltp_bf)
                 if ltp_bf is not None
                 else LiftedValue.missing(MissingReason.NOT_EVALUATED),
                 "total_backfire_penalty": pen,
@@ -188,20 +308,21 @@ def score_dual_backfire_reversal(
                 "backfire_screen_complete": screen_complete,
                 "net_guarded_score": net_lv,
                 "perm_p_efficacy": p_lv,
-                "bar_increment": BAR_INCREMENT,
                 "_net_for_pareto": net_for_pareto,
+                **_non_claim_metadata(),
             }
         )
     if not rows:
         return []
-    flags = efficacy_gated_pareto_frontier(
+    pareto_res = eligible_signature_pareto_frontier(
         [float(r["efficacy_restore_z"].value) for r in rows],
         [r["total_backfire_penalty"] for r in rows],
         [r["_net_for_pareto"] for r in rows],
         [bool(r["backfire_flag"]) or (not bool(r["backfire_screen_complete"])) for r in rows],
     )
-    for r, fl in zip(rows, flags):
+    for r, fl, disp in zip(rows, pareto_res["pareto_optimal"], pareto_res["dispositions"]):
         r["pareto_optimal"] = bool(fl)
+        r["pareto_disposition"] = disp.value
         del r["_net_for_pareto"]
     rows.sort(
         key=lambda r: float(r["net_guarded_score"].value) if not r["net_guarded_score"].is_missing else -math.inf,
@@ -220,14 +341,22 @@ def score_cgr_v2_live_stacks(
 ) -> dict[str, Any]:
     """Score single agents and multi-pillar stacks with strict row-level provenance.
 
-    Delegates to ``enter_core.perturbation.sigcom_client`` when wired; otherwise computes
-    empirical median agent scores and ``LIVE_SIGCOM_COMPOSITE(k/m)`` stack scores directly.
+    Uses narrow ``ImportError`` delegation to ``enter_core.perturbation.sigcom_client`` when wired;
+    runtime exceptions from ``enter_core`` are never silently swallowed.
     """
-    try:
-        from enter_core.perturbation.sigcom_client import (
-            aggregate_stack_live_scores as _core_agg,
-            match_pert_scores_to_agents as _core_match,
-        )
+    _core_agg = None
+    _core_match = None
+    if ENTER_CORE_WIRED:
+        try:
+            from enter_core.perturbation.sigcom_client import (
+                aggregate_stack_live_scores as _core_agg,
+                match_pert_scores_to_agents as _core_match,
+            )
+        except ImportError:
+            _core_agg = None
+            _core_match = None
+
+    if _core_match is not None and _core_agg is not None:
         matched = _core_match(
             pillar_aliases=pillar_aliases,
             cns_records=cns_records,
@@ -237,7 +366,11 @@ def score_cgr_v2_live_stacks(
         by_agent = {m.agent: m for m in matched}
         stacks = []
         for sname, comps in stack_definitions.items():
-            fb = benchmark_profiles[sname] if (benchmark_profiles is not None and sname in benchmark_profiles) else (float("nan"), float("nan"))
+            fb = (
+                benchmark_profiles[sname]
+                if (benchmark_profiles is not None and sname in benchmark_profiles)
+                else (float("nan"), float("nan"))
+            )
             stacks.append(
                 _core_agg(
                     stack_name=sname,
@@ -257,6 +390,7 @@ def score_cgr_v2_live_stacks(
                     "n_neural_hits": m.n_neural_hits,
                     "n_hepatic_hits": m.n_hepatic_hits,
                     "provenance": m.provenance,
+                    **_non_claim_metadata(),
                 }
                 for m in matched
             ],
@@ -269,85 +403,91 @@ def score_cgr_v2_live_stacks(
                     "n_neural_hits": s.n_neural_hits,
                     "n_hepatic_hits": s.n_hepatic_hits,
                     "provenance": s.provenance,
+                    **_non_claim_metadata(),
                 }
                 for s in stacks
             ],
         }
-    except Exception:  # noqa: BLE001
-        import math as _m
-        import numpy as _np
 
-        neural_lines = {"NPC", "NEU", "SHSY5Y", "SKNSH", "GI1", "LN229"}
-        agents_out = []
-        by_agent_dict: dict[str, dict[str, Any]] = {}
-        for agent, aliases in pillar_aliases.items():
-            aset = {a.strip().lower() for a in aliases if a.strip()} | {agent.strip().lower()}
-            cns_vals, hep_vals = [], []
-            n_neu = 0
-            for r in cns_records:
-                pn = str(r["pert_name"]).strip().lower() if "pert_name" in r else ""
-                if pn and any(a in pn or pn in a for a in aset):
-                    sc = float(r["score"]) if "score" in r else float("nan")
-                    if _m.isfinite(sc):
-                        cns_vals.append(sc)
-                        if "cell_line" in r and str(r["cell_line"]).upper() in neural_lines:
-                            n_neu += 1
-            for r in hepatic_records:
-                pn = str(r["pert_name"]).strip().lower() if "pert_name" in r else ""
-                if pn and any(a in pn or pn in a for a in aset):
-                    sc = float(r["score"]) if "score" in r else float("nan")
-                    if _m.isfinite(sc):
-                        hep_vals.append(sc)
-            if cns_vals:
-                cz = float(_np.median(_np.asarray(cns_vals, dtype=float)))
-                hz = float(_np.median(_np.asarray(hep_vals, dtype=float))) if hep_vals else float("nan")
-                prov = "LIVE_SIGCOM_L1000"
-            elif benchmark_profiles is not None and agent in benchmark_profiles:
-                cz, hz = benchmark_profiles[agent]
-                prov = "BENCHMARK_FALLBACK"
-            else:
-                cz, hz, prov = float("nan"), float("nan"), "MISSING_NO_L1000_MATCH"
-            rec = {
-                "agent": agent,
+    neural_lines = {"NPC", "NEU", "SHSY5Y", "SKNSH", "GI1", "LN229"}
+    agents_out = []
+    by_agent_dict: dict[str, dict[str, Any]] = {}
+    for agent, aliases in pillar_aliases.items():
+        aset = {a.strip().lower() for a in aliases if a.strip()} | {agent.strip().lower()}
+        cns_vals, hep_vals = [], []
+        n_neu = 0
+        for r in cns_records:
+            pn = str(r["pert_name"]).strip().lower() if "pert_name" in r else ""
+            if pn and any(a in pn or pn in a for a in aset):
+                sc = float(r["score"]) if "score" in r else float("nan")
+                if math.isfinite(sc):
+                    cns_vals.append(sc)
+                    if "cell_line" in r and str(r["cell_line"]).upper() in neural_lines:
+                        n_neu += 1
+        for r in hepatic_records:
+            pn = str(r["pert_name"]).strip().lower() if "pert_name" in r else ""
+            if pn and any(a in pn or pn in a for a in aset):
+                sc = float(r["score"]) if "score" in r else float("nan")
+                if math.isfinite(sc):
+                    hep_vals.append(sc)
+        if cns_vals:
+            cz = float(np.median(np.asarray(cns_vals, dtype=float)))
+            hz = float(np.median(np.asarray(hep_vals, dtype=float))) if hep_vals else float("nan")
+            prov = "LIVE_SIGCOM_L1000"
+        elif benchmark_profiles is not None and agent in benchmark_profiles:
+            cz, hz = benchmark_profiles[agent]
+            prov = "BENCHMARK_FALLBACK"
+        else:
+            cz, hz, prov = float("nan"), float("nan"), "MISSING_NO_L1000_MATCH"
+        rec = {
+            "agent": agent,
+            "cns_efficacy_z": cz,
+            "hepatic_backfire_z": hz,
+            "n_cns_hits": len(cns_vals),
+            "n_neural_hits": n_neu,
+            "n_hepatic_hits": len(hep_vals),
+            "neural_coverage": classify_neural_signature_coverage(n_neu).value,
+            "provenance": prov,
+            **_non_claim_metadata(),
+        }
+        agents_out.append(rec)
+        by_agent_dict[agent] = rec
+
+    stacks_out = []
+    for sname, comps in stack_definitions.items():
+        live_c, live_h = [], []
+        nh_c, nh_n, nh_h, matched_k = 0, 0, 0, 0
+        for comp in comps:
+            if comp in by_agent_dict and by_agent_dict[comp]["provenance"] == "LIVE_SIGCOM_L1000":
+                matched_k += 1
+                live_c.append(by_agent_dict[comp]["cns_efficacy_z"])
+                nh_c += by_agent_dict[comp]["n_cns_hits"]
+                nh_n += by_agent_dict[comp]["n_neural_hits"]
+                nh_h += by_agent_dict[comp]["n_hepatic_hits"]
+                if math.isfinite(by_agent_dict[comp]["hepatic_backfire_z"]):
+                    live_h.append(by_agent_dict[comp]["hepatic_backfire_z"])
+        fb = (
+            benchmark_profiles[sname]
+            if (benchmark_profiles is not None and sname in benchmark_profiles)
+            else (float("nan"), float("nan"))
+        )
+        if matched_k > 0:
+            cz = float(np.mean(np.asarray(live_c, dtype=float)))
+            hz = float(np.mean(np.asarray(live_h, dtype=float))) if live_h else fb[1]
+            prov = f"LIVE_SIGCOM_COMPOSITE({matched_k}/{len(comps)})"
+        else:
+            cz, hz, prov = fb[0], fb[1], "BENCHMARK_FALLBACK"
+        stacks_out.append(
+            {
+                "agent": sname,
                 "cns_efficacy_z": cz,
                 "hepatic_backfire_z": hz,
-                "n_cns_hits": len(cns_vals),
-                "n_neural_hits": n_neu,
-                "n_hepatic_hits": len(hep_vals),
+                "n_cns_hits": nh_c,
+                "n_neural_hits": nh_n,
+                "n_hepatic_hits": nh_h,
+                "neural_coverage": classify_neural_signature_coverage(nh_n).value,
                 "provenance": prov,
+                **_non_claim_metadata(),
             }
-            agents_out.append(rec)
-            by_agent_dict[agent] = rec
-
-        stacks_out = []
-        for sname, comps in stack_definitions.items():
-            live_c, live_h = [], []
-            nh_c, nh_n, nh_h, matched_k = 0, 0, 0, 0
-            for comp in comps:
-                if comp in by_agent_dict and by_agent_dict[comp]["provenance"] == "LIVE_SIGCOM_L1000":
-                    matched_k += 1
-                    live_c.append(by_agent_dict[comp]["cns_efficacy_z"])
-                    nh_c += by_agent_dict[comp]["n_cns_hits"]
-                    nh_n += by_agent_dict[comp]["n_neural_hits"]
-                    nh_h += by_agent_dict[comp]["n_hepatic_hits"]
-                    if _m.isfinite(by_agent_dict[comp]["hepatic_backfire_z"]):
-                        live_h.append(by_agent_dict[comp]["hepatic_backfire_z"])
-            fb = benchmark_profiles[sname] if (benchmark_profiles is not None and sname in benchmark_profiles) else (float("nan"), float("nan"))
-            if matched_k > 0:
-                cz = float(_np.mean(_np.asarray(live_c, dtype=float)))
-                hz = float(_np.mean(_np.asarray(live_h, dtype=float))) if live_h else fb[1]
-                prov = f"LIVE_SIGCOM_COMPOSITE({matched_k}/{len(comps)})"
-            else:
-                cz, hz, prov = fb[0], fb[1], "BENCHMARK_FALLBACK"
-            stacks_out.append(
-                {
-                    "agent": sname,
-                    "cns_efficacy_z": cz,
-                    "hepatic_backfire_z": hz,
-                    "n_cns_hits": nh_c,
-                    "n_neural_hits": nh_n,
-                    "n_hepatic_hits": nh_h,
-                    "provenance": prov,
-                }
-            )
-        return {"agents": agents_out, "stacks": stacks_out}
+        )
+    return {"agents": agents_out, "stacks": stacks_out}

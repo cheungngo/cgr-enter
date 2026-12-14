@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cgr-enter"
-version = "5.4.0"
-description = "Formally audited, fail-closed statistical engine for multi-omics, spatial transcriptomics, and cross-ancestry genetics (standalone + enter-core>=0.6.0 compatible)."
+version = "6.0.0"
+description = "Auditable statistical integration framework for multi-omics, spatial transcriptomics, genetic evidence, and perturbation-signature analysis (standalone + enter-core>=0.6.0 compatible)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -15,6 +15,7 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "pyyaml>=6.0",
+    "packaging>=23.0",
 ]
 
 [project.optional-dependencies]

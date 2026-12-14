@@ -1,36 +1,107 @@
-"""Dual-backend compatibility adapter for cgr-enter v5.3.0.
+"""Dual-backend compatibility adapter for cgr-enter v6.0.0 (fixes CGR-004, CGR-005, CGR-031).
 
-When `enter-core>=0.5.0` is installed, shared primitives delegate directly to `enter_core`
-(with PEP 440 version parsing and supply-chain distribution check). When `cgr-enter` is
-installed standalone (e.g., on clean CI runners before `enter-core` is published to PyPI),
-exact numerically equivalent fallbacks are provided with zero silent imputation.
+Enforces a single authoritative `MIN_ENTER_CORE_VERSION` via `packaging.version.Version`,
+exposes explicit `BackendPolicy` and `BackendCapabilities`, and translates backend missingness
+reasons faithfully without silently coercing numerical failures to `LOW_COVERAGE`.
 """
 
 from __future__ import annotations
 
 import math
-import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from enum import Enum
 from typing import Any, Callable, Optional, Sequence, Tuple
 
 import numpy as np
+from packaging.version import InvalidVersion, Version
 
-_PEP440_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
+from cgr_enter._version import (
+    ALLOW_ENTER_CORE_PRERELEASE,
+    MIN_ENTER_CORE_VERSION,
+    SCHEMA_VERSION,
+    __version__,
+)
 
 
-def _parse_major_minor(version_str: str) -> Tuple[int, int]:
-    m = _PEP440_RE.match(version_str.strip())
-    if not m:
-        raise RuntimeError(f"Unparseable enter-core version string: {version_str!r}")
-    return (int(m.group(1)), int(m.group(2)))
+class BackendPolicy(str, Enum):
+    AUTO = "auto"
+    STANDALONE_ONLY = "standalone_only"
+    CORE_REQUIRED = "core_required"
+    STRICT_PARITY = "strict_parity"
+
+
+@dataclass(frozen=True)
+class BackendCapabilities:
+    backend_name: str
+    backend_version: str
+    supports_missing_reasons: bool
+    supports_acat: bool
+    supports_spatial_inference: bool
+    supports_deletion_stability: bool
+    supports_signature_scoring: bool
+    evidence_schema_version: str
+    bar_increment: int
+
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def check_enter_core_version(
+    version_str: str,
+    *,
+    min_version: str = MIN_ENTER_CORE_VERSION,
+    allow_prerelease: bool = ALLOW_ENTER_CORE_PRERELEASE,
+) -> bool:
+    """Validate an enter-core version string against MIN_ENTER_CORE_VERSION using PEP 440."""
+    try:
+        parsed = Version(str(version_str).strip())
+        minimum = Version(str(min_version).strip())
+    except InvalidVersion as exc:
+        raise RuntimeError(f"Unparseable enter-core version string: {version_str!r}") from exc
+    if parsed.is_prerelease and not allow_prerelease:
+        return False
+    return parsed >= minimum
+
+
+def translate_backend_missing_reason(backend_reason: Any) -> str:
+    """Translate an enter-core missingness reason string/enum into a canonical MissingReason name."""
+    raw = getattr(backend_reason, "value", backend_reason)
+    if raw is None:
+        return "NOT_EVALUATED"
+    name = str(raw).strip().upper()
+    mapping = {
+        "LOW_COVERAGE": "LOW_COVERAGE",
+        "MISSING_INSTRUMENT": "MISSING_INSTRUMENT",
+        "NOT_EVALUATED": "NOT_EVALUATED",
+        "NOT_COMPUTED": "NOT_COMPUTED",
+        "INVALID_INPUT": "INVALID_INPUT",
+        "DEGENERATE_GEOMETRY": "DEGENERATE_GEOMETRY",
+        "DIVISION_BY_ZERO": "DIVISION_BY_ZERO",
+        "ZERO_STANDARD_ERROR": "ZERO_STANDARD_ERROR",
+        "RANK_DEFICIENT": "RANK_DEFICIENT",
+        "NONCONVERGED": "NONCONVERGED",
+        "INVALID_CORRELATION_MATRIX": "INVALID_CORRELATION_MATRIX",
+        "RESIDUALIZATION_UNAVAILABLE": "RESIDUALIZATION_UNAVAILABLE",
+        "UNDERPOWERED_HEIDI": "UNDERPOWERED_HEIDI",
+        "INSUFFICIENT_INSTRUMENTS": "INSUFFICIENT_INSTRUMENTS",
+        "INSUFFICIENT_CLUSTERS": "INSUFFICIENT_CLUSTERS",
+        "PANEL_COVERAGE_INSUFFICIENT": "PANEL_COVERAGE_INSUFFICIENT",
+        "SINGULAR_MATRIX": "RANK_DEFICIENT",
+        "SINGULAR": "RANK_DEFICIENT",
+        "NUMERICAL_FAILURE": "DEGENERATE_GEOMETRY",
+    }
+    return mapping.get(name, "NOT_EVALUATED")
 
 
 try:
     import enter_core as _enter_core
 
     _ver_str = str(_enter_core.__version__)
-    if _parse_major_minor(_ver_str) < (0, 2):
-        raise RuntimeError(f"cgr-enter 5.3.0 requires enter-core>=0.5.0, got {_ver_str}")
+    if not check_enter_core_version(_ver_str):
+        raise RuntimeError(
+            f"cgr-enter {__version__} requires enter-core>={MIN_ENTER_CORE_VERSION}, got {_ver_str}"
+        )
     if getattr(_enter_core, "__distribution__", "enter-core") != "enter-core":
         raise RuntimeError("Unexpected enter_core distribution marker")
     if _enter_core.BAR_INCREMENT != 0:
@@ -41,6 +112,38 @@ except ImportError:
     _enter_core = None  # type: ignore[assignment]
     ENTER_CORE_WIRED = False
     ENTER_CORE_VERSION = None
+
+
+def get_backend_capabilities(policy: BackendPolicy = BackendPolicy.AUTO) -> BackendCapabilities:
+    """Return declared capabilities for the active backend under the requested policy."""
+    if policy == BackendPolicy.CORE_REQUIRED and not ENTER_CORE_WIRED:
+        raise RuntimeError(
+            f"BackendPolicy.CORE_REQUIRED specified, but enter-core>={MIN_ENTER_CORE_VERSION} is not installed."
+        )
+    if policy == BackendPolicy.STANDALONE_ONLY or not ENTER_CORE_WIRED:
+        return BackendCapabilities(
+            backend_name="cgr-enter-standalone",
+            backend_version=__version__,
+            supports_missing_reasons=True,
+            supports_acat=True,
+            supports_spatial_inference=True,
+            supports_deletion_stability=True,
+            supports_signature_scoring=True,
+            evidence_schema_version=SCHEMA_VERSION,
+            bar_increment=0,
+        )
+    assert _enter_core is not None and ENTER_CORE_VERSION is not None
+    return BackendCapabilities(
+        backend_name="enter-core",
+        backend_version=ENTER_CORE_VERSION,
+        supports_missing_reasons=True,
+        supports_acat=hasattr(_enter_core, "acat_combine") or hasattr(_enter_core, "combine"),
+        supports_spatial_inference=hasattr(_enter_core, "spatial"),
+        supports_deletion_stability=hasattr(_enter_core, "meta"),
+        supports_signature_scoring=hasattr(_enter_core, "perturbation"),
+        evidence_schema_version=SCHEMA_VERSION,
+        bar_increment=int(_enter_core.BAR_INCREMENT),
+    )
 
 
 if ENTER_CORE_WIRED:
@@ -59,7 +162,7 @@ else:
     class _StandaloneResult:
         value: Any
         flags: Tuple[Any, ...] = ()
-        schema: str = "cgr_enter/standalone@1"
+        schema: str = "cgr_enter/standalone@6.0"
 
     @dataclass(frozen=True)
     class _StandalonePValue:

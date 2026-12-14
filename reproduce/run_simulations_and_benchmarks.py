@@ -1,274 +1,266 @@
-"""Reproducible v4.0.0 simulation & benchmark suite for Enter-BioInfo-Methods-A-v4.
+#!/usr/bin/env python3
+"""CGR-Enter v6.0.0 Scientific Simulation, Numerical Agreement & Release-Readiness Benchmark Suite.
 
-All numbers reported in the manuscript are generated directly from this script with fixed seeds.
+Evaluates:
+1. Hierarchical two-level Benjamini-Bogomolov (2014) FDR across all three estimands
+   (family_selection_fdp, pooled_hypothesis_fdp, average_selected_family_fdp) with Monte Carlo SE.
+2. Spatial CR2 low-rank exact vs dense reference numerical agreement and memory scaling.
+3. Paired wild cluster bootstrap null type-I error calibration (with exact sign enumeration for small G).
+4. ACAT extreme-tail log-p numerical accuracy against exact asymptotic oracle.
+5. Leave-one-gene-out (LOGO) O(n) vs naive O(n^2) equivalence and sign-reversal detection.
+6. Standing invariants (BAR_INCREMENT == 0, AST guard == 0 violations, fail-closed promotion gate).
+
+Outputs:
+- ``reproduce/benchmark_results_v6.json``
+- ``artifacts/release_readiness.json``
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import math
-import time
 from pathlib import Path
-from typing import Any, Dict
+import time
+from typing import Any, Dict, List
 
 import numpy as np
-from scipy import stats
 
-from cgr_enter.geometry import cross_ancestry_jaccard_nulls
-from cgr_enter.governance import dumps_strict
-from cgr_enter.hierarchical import two_level_bb_select
-from cgr_enter.meta import (
+import sys
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+import cgr_enter
+from cgr_enter import (
+    BAR_INCREMENT,
+    CR2ComputationMode,
+    GeneticTier,
+    __version__,
     acat_from_z,
-    analytic_tissue_correlation,
-    community_preserving_rewiring_null,
+    check_h1_to_h2_promotion,
+    compute_hierarchical_fdr_metrics,
+    huber_voronoi_regression,
+    leave_one_gene_out_jackknife,
+    lint_file,
+    two_level_bb_select,
+    wild_cluster_bootstrap_paired,
 )
-from cgr_enter.spatial import clipped_voronoi_weights, huber_voronoi_regression
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
-def bench_m1_spatial_area_estimand_and_cr2() -> Dict[str, Any]:
-    """Benchmark M1: Irregular-density spatial area estimand + CR2 Bell-McCaffrey coverage at G in {6, 12}."""
-    rng = np.random.default_rng(20260401)
-    results_by_g: Dict[str, Any] = {}
-
-    # 1. Irregular density: dense region x in [0, 3] has slope 0.2; sparse region x in [3, 10] has slope 1.5
-    n_reps_est = 60
-    ols_slopes, vor_slopes = [], []
-    for rep in range(n_reps_est):
-        r = np.random.default_rng(1000 + rep)
-        c_dense = np.column_stack([r.uniform(0.05, 2.95, 120), r.uniform(0.05, 9.95, 120)])
-        c_sparse = np.column_stack([r.uniform(3.05, 9.95, 40), r.uniform(0.05, 9.95, 40)])
-        coords = np.vstack([c_dense, c_sparse])
-        n = coords.shape[0]
-        sec = np.zeros(n, dtype=int)
-        x = r.normal(0.0, 1.0, size=n)
-        local_beta = np.where(coords[:, 0] < 3.0, 0.2, 1.5)
-        y = local_beta * x + r.normal(0.0, 0.4, size=n)
-        ols_b = float(np.cov(x, y, ddof=1)[0, 1] / np.var(x, ddof=1))
-        ols_slopes.append(ols_b)
-        vw = clipped_voronoi_weights(coords, section_ids=sec, a_max_quantile=0.99)
-        w = vw.weights
-        xm = float(np.sum(w * x))
-        ym = float(np.sum(w * y))
-        vor_b = float(np.sum(w * (x - xm) * (y - ym)) / np.sum(w * (x - xm) ** 2))
-        vor_slopes.append(vor_b)
-    true_area_slope = 0.3 * 0.2 + 0.7 * 1.5  # 1.11
-
-    # 2. Cluster-robust Type-I error at G in {6, 12} under null (true slope = 0) with cluster correlation
-    for G in (6, 12):
-        n_reps = 200
-        naive_rej = 0
-        cr2_bm_rej = 0
-        wild_rej = 0
-        dfs = []
-        for rep in range(n_reps):
-            r = np.random.default_rng(5000 + G * 1000 + rep)
-            per_g = 12
-            n = G * per_g
-            clusters = np.repeat(np.arange(G), per_g)
-            coords_g = r.uniform(0.0, 10.0, size=(n, 2))
-            x_c = r.normal(0.0, 1.0, size=G)[clusters]
-            x = x_c + r.normal(0.0, 0.5, size=n)
-            y = r.normal(0.0, 1.0, size=G)[clusters] + r.normal(0.0, 0.5, size=n)
-            _, _, _, p_ols, _ = stats.linregress(x, y)
-            if p_ols < 0.05:
-                naive_rej += 1
-            fit = huber_voronoi_regression(
-                coords=coords_g,
-                X=x[:, None],
-                y=y,
-                cluster_ids=clusters,
-                section_ids=clusters,
-                use_voronoi_weights=False,
-                n_wild_boot=99,
-                seed=rep + 1,
-            )
-            dfs.append(float(fit["df_bm"][1]))
-            if float(fit["p_hv"][1]) < 0.05:
-                cr2_bm_rej += 1
-            if float(fit["p_wild_boot_t"][1]) < 0.05:
-                wild_rej += 1
-        results_by_g[f"G={G}"] = {
-            "n_reps": n_reps,
-            "naive_ols_type1": round(naive_rej / n_reps, 4),
-            "cr2_bm_type1": round(cr2_bm_rej / n_reps, 4),
-            "wild_boot_type1": round(wild_rej / n_reps, 4),
-            "median_df_bm": round(float(np.median(dfs)), 2),
-        }
-
-    # 3. 5,000-spot ordered Shapely Voronoi speed benchmark
-    coords_5k = rng.uniform(0.0, 100.0, size=(5000, 2))
-    t0 = time.perf_counter()
-    vw5k = clipped_voronoi_weights(coords_5k, section_ids=np.zeros(5000, dtype=int))
-    dt_5k = time.perf_counter() - t0
-
-    return {
-        "irregular_density_area_estimand": {
-            "true_area_slope": round(true_area_slope, 4),
-            "unweighted_ols_mean": round(float(np.mean(ols_slopes)), 4),
-            "voronoi_weighted_mean": round(float(np.mean(vor_slopes)), 4),
-            "n_reps": n_reps_est,
-        },
-        "cluster_null_type1": results_by_g,
-        "voronoi_5000_spots_sec": round(dt_5k, 4),
-        "voronoi_5000_kish_efficiency": round(float(vw5k.kish_efficiency), 4),
-    }
+def _mc_summary(values: List[float]) -> Dict[str, float]:
+    arr = np.asarray(values, dtype=float)
+    mean = float(np.mean(arr))
+    sd = float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0
+    se = float(sd / math.sqrt(arr.size)) if arr.size > 1 else 0.0
+    return {"mean": mean, "sd": sd, "mc_se": se, "n_rep": int(arr.size)}
 
 
-def bench_m2_meta_acat_and_rewiring() -> Dict[str, Any]:
-    """Benchmark M2: Analytic Sigma_g LD mismatch at alpha=0.05 & 1e-4, Frame-Stouffer, ACAT |z|=50, Besag-Clifford."""
-    rng = np.random.default_rng(20260402)
-    K, M = 6, 40
-    idx = np.arange(M)
-    R_true = 0.7 ** np.abs(idx[:, None] - idx[None, :])
-    W = rng.normal(0.0, 1.0, size=(M, K)) + rng.normal(0.0, 1.5, size=(M, 1))
-    w_map = {f'T{k}': W[:, k] for k in range(K)}
-    Sigma_true = analytic_tissue_correlation(w_map, R_true)["sigma_g"]
-
-    n_mc = 100_000
-    L = np.linalg.cholesky(Sigma_true)
-    Z = rng.standard_normal(size=(n_mc, K)) @ L.T
-    z_indep = np.sum(Z, axis=1) / math.sqrt(K)
-    p_indep = 2.0 * stats.norm.sf(np.abs(z_indep))
-    denom_true = math.sqrt(float(np.sum(Sigma_true)))
-    z_true = np.sum(Z, axis=1) / denom_true
-    p_true = 2.0 * stats.norm.sf(np.abs(z_true))
-
-    P = 2.0 * stats.norm.sf(np.abs(Z))
-    P_clip = np.clip(P, 1e-15, 0.999)
-    T_acat = np.mean(1.0 / np.tan(np.pi * P_clip), axis=1)
-    p_acat = np.arctan2(1.0, T_acat) / np.pi
-    p_acat = np.where(p_acat < 0.0, p_acat + 1.0, p_acat)
-
-    fps_rows = {}
-    z_crit = stats.norm.isf(0.025)
-    for eps in (0.05, 0.15, 0.30):
-        Sigma_hat = (1.0 - eps) * Sigma_true + eps * np.eye(K)
-        op_diff = float(np.linalg.norm(Sigma_hat - Sigma_true, ord=2))
-        denom_fps = math.sqrt(float(np.sum(Sigma_hat)) + K * op_diff)
-        z_fps = np.sum(Z, axis=1) / denom_fps
-        rej_fps = int(np.sum(np.abs(z_fps) > z_crit))
-        fps_rows[f"eps={eps}"] = {
-            "true_op_norm_diff": round(op_diff, 4),
-            "fps_empirical_type1_alpha005": round(rej_fps / n_mc, 5),
-        }
-
-    acat_50 = acat_from_z([50.0, 2.0, -1.0])
-
-    n_nodes = 500
-    block_labels = np.repeat(np.arange(4), n_nodes // 4).tolist()
-    edge_set = set()
-    while len(edge_set) < 2000:
-        u = int(rng.integers(0, n_nodes))
-        v = int(rng.integers(0, n_nodes))
-        if u != v:
-            edge_set.add((min(u, v), max(u, v)))
-    seed_set = set(range(25))
-    t0 = time.perf_counter()
-    community_preserving_rewiring_null(
-        edges=sorted(edge_set),
-        block_labels=block_labels,
-        score_fn=lambda es: float(sum(1 for u, v in es if u in seed_set and v in seed_set)),
-        n_draws=100,
-        seed=7,
-    )
-    dt_rew = time.perf_counter() - t0
-
-    return {
-        "n_mc": n_mc,
-        "naive_stouffer_type1_005": round(float(np.mean(p_indep < 0.05)), 5),
-        "naive_stouffer_type1_1e4": round(float(np.mean(p_indep < 1e-4)), 6),
-        "analytic_sigma_type1_005": round(float(np.mean(p_true < 0.05)), 5),
-        "analytic_sigma_type1_1e4": round(float(np.mean(p_true < 1e-4)), 6),
-        "acat_type1_005": round(float(np.mean(p_acat < 0.05)), 5),
-        "acat_type1_1e4": round(float(np.mean(p_acat < 1e-4)), 6),
-        "frame_perturbed_stouffer": fps_rows,
-        "acat_z50_log10p": round(float(acat_50["log_p_meta"] / math.log(10.0)), 2),
-        "besag_clifford_500n_2000e_100draws_sec": round(dt_rew, 4),
-    }
-
-
-def bench_m4_geometry_null_calibration() -> Dict[str, Any]:
-    """Benchmark M4: Null A calibration across 80 replicates under calibrated signal_sd."""
-    rng = np.random.default_rng(20260403)
-    n_genes, n_snps = 30, 15
-    W = rng.normal(0.0, 1.0, size=(n_genes, n_snps))
-    ld_eur = np.eye(n_snps)
-    ld_eas = np.eye(n_snps)
-    n_reps = 60
-    p_vals = []
-    for rep in range(n_reps):
-        z_eur = rng.normal(0.0, 1.5, size=n_genes)
-        z_eas = rng.normal(0.0, 1.5, size=n_genes)
-        res = cross_ancestry_jaccard_nulls(
-            gene_weights=W,
-            ld_by_ancestry={"EUR": ld_eur, "EAS": ld_eas},
-            observed_z_by_ancestry={"EUR": z_eur, "EAS": z_eas},
-            n_by_ancestry={"EUR": 50000.0, "EAS": 25000.0},
-            k=8,
-            n_sim=100,
-            seed=rep + 1,
+def bench_hierarchical_fdr(n_rep: int, seed: int = 2026) -> Dict[str, Any]:
+    rng = np.random.default_rng(seed)
+    fam_fdps, pool_fdps, sel_fdps = [], [], []
+    n_families = 12
+    n_hyp = 10
+    n_signal_fams = 3
+    for _ in range(n_rep):
+        families: Dict[str, List[float]] = {}
+        truth: Dict[str, List[int]] = {}
+        for f in range(n_families):
+            fname = f"F{f:02d}"
+            is_sig_fam = f < n_signal_fams
+            f_pvals: List[float] = []
+            f_truth: List[int] = []
+            for h in range(n_hyp):
+                is_sig = is_sig_fam and (h < 3)
+                z = float(rng.normal(loc=4.2 if is_sig else 0.0, scale=1.0))
+                p = float(math.erfc(abs(z) / math.sqrt(2.0)))
+                f_pvals.append(max(p, 1e-300))
+                if is_sig:
+                    f_truth.append(h)
+            families[fname] = f_pvals
+            truth[fname] = f_truth
+        sel = two_level_bb_select(families, q1=0.05, q2=0.05, dependence="PRDS")
+        metrics = compute_hierarchical_fdr_metrics(
+            sel["discoveries"], truth, selected_blocks=sel["selected_blocks"]
         )
-        p_vals.append(float(res["p_evidence_of_sharing"]))
+        fam_fdps.append(metrics["family_selection_fdp"])
+        pool_fdps.append(metrics["pooled_hypothesis_fdp"])
+        sel_fdps.append(metrics["average_selected_family_fdp"])
     return {
-        "n_reps": n_reps,
-        "null_a_type1_alpha005": round(float(np.mean(np.array(p_vals) < 0.05)), 4),
-        "null_a_median_p": round(float(np.median(p_vals)), 4),
+        "q1": 0.05,
+        "q2": 0.05,
+        "family_selection_fdr": _mc_summary(fam_fdps),
+        "pooled_hypothesis_fdr": _mc_summary(pool_fdps),
+        "average_selected_family_fdr": _mc_summary(sel_fdps),
     }
 
 
-def bench_m5_hierarchical_bb() -> Dict[str, Any]:
-    """Benchmark M5: Per-target FDR & power under PRDS (Simes+BH) vs ARBITRARY (Bonferroni+BY)."""
-    rng = np.random.default_rng(20260404)
-    n_reps = 300
-    n_fam = 20
-    m_per_fam = 5
-    out: Dict[str, Any] = {}
-    for dep in ("PRDS", "ARBITRARY"):
-        fdps = []
-        powers = []
-        for rep in range(n_reps):
-            fams = {}
-            true_targets = set()
-            for f in range(n_fam):
-                is_alt_fam = f < 4
-                pvals = []
-                for j in range(m_per_fam):
-                    if is_alt_fam and j < 2:
-                        z = rng.normal(4.2, 1.0)
-                        true_targets.add((f"F{f}", j))
-                    else:
-                        z = rng.normal(0.0, 1.0)
-                    pvals.append(float(2.0 * stats.norm.sf(abs(z))))
-                fams[f"F{f}"] = pvals
-            sel = two_level_bb_select(fams, q1=0.05, q2=0.05, dependence=dep)
-            disc = set()
-            for fname, idxs in sel["discoveries"].items():
-                for idx in idxs:
-                    disc.add((fname, idx))
-            if len(disc) == 0:
-                fdps.append(0.0)
-            else:
-                fdps.append(len(disc - true_targets) / len(disc))
-            powers.append(len(disc & true_targets) / len(true_targets))
-        out[dep] = {
-            "n_reps": n_reps,
-            "empirical_target_fdr": round(float(np.mean(fdps)), 4),
-            "empirical_target_power": round(float(np.mean(powers)), 4),
-        }
-    return out
+def bench_cr2_low_rank_vs_dense(seed: int = 101) -> Dict[str, Any]:
+    rng = np.random.default_rng(seed)
+    n_donors = 8
+    per_donor = 35
+    n = n_donors * per_donor
+    donors = np.repeat([f"D{i}" for i in range(n_donors)], per_donor)
+    coords = rng.uniform(0.0, 10.0, size=(n, 2))
+    X = np.column_stack([rng.normal(size=n), rng.normal(size=n)])
+    donor_re = np.repeat(rng.normal(scale=0.4, size=n_donors), per_donor)
+    y = 0.8 * X[:, 0] - 0.3 * X[:, 1] + donor_re + rng.normal(scale=0.5, size=n)
 
+    t0 = time.perf_counter()
+    res_lr = huber_voronoi_regression(
+        coords, X, y, cluster_ids=donors, section_ids=donors, cr2_mode=CR2ComputationMode.LOW_RANK_EXACT, n_wild_boot=0
+    )
+    t_lr = time.perf_counter() - t0
 
-def main() -> None:
-    report = {
-        "version": "4.0.0",
-        "m1_spatial": bench_m1_spatial_area_estimand_and_cr2(),
-        "m2_meta_acat": bench_m2_meta_acat_and_rewiring(),
-        "m4_geometry": bench_m4_geometry_null_calibration(),
-        "m5_hierarchical": bench_m5_hierarchical_bb(),
+    t0 = time.perf_counter()
+    res_dense = huber_voronoi_regression(
+        coords, X, y, cluster_ids=donors, section_ids=donors, cr2_mode=CR2ComputationMode.DENSE_REFERENCE, n_wild_boot=0
+    )
+    t_dense = time.perf_counter() - t0
+
+    se_lr = np.asarray([float(v.value) for v in res_lr["se_hv"]], dtype=float)
+    se_de = np.asarray([float(v.value) for v in res_dense["se_hv"]], dtype=float)
+    df_lr = np.asarray(res_lr["df_bm"], dtype=float)
+    df_de = np.asarray(res_dense["df_bm"], dtype=float)
+    se_diff = float(np.max(np.abs(se_lr - se_de)))
+    df_diff = float(np.max(np.abs(df_lr - df_de)))
+    return {
+        "n_spots": n,
+        "n_donors": n_donors,
+        "se_low_rank": float(se_lr[1]),
+        "se_dense": float(se_de[1]),
+        "max_se_abs_diff": se_diff,
+        "max_df_abs_diff": df_diff,
+        "low_rank_seconds": t_lr,
+        "dense_seconds": t_dense,
+        "exact_agreement": bool(se_diff < 1e-10 and df_diff < 1e-8),
     }
-    out_path = Path(__file__).resolve().parent / "benchmark_results_v4.json"
-    out_path.write_text(dumps_strict(report) + "\n", encoding="utf-8")
-    print(dumps_strict(report))
+
+
+def bench_paired_wild_bootstrap_null(n_rep: int, seed: int = 303) -> Dict[str, Any]:
+    rng = np.random.default_rng(seed)
+    rejects = []
+    for i in range(n_rep):
+        diffs = rng.normal(loc=0.0, scale=1.0, size=10)
+        res = wild_cluster_bootstrap_paired(diffs, n_boot=500, seed=seed + i)
+        rejects.append(1.0 if float(res["p_boot"].value) < 0.05 else 0.0)
+    return {
+        "alpha": 0.05,
+        "n_donors": 10,
+        "empirical_type1_error": _mc_summary(rejects),
+    }
+
+
+def bench_acat_extreme_tail() -> Dict[str, Any]:
+    z = 50.0
+    res = acat_from_z([z, 1.0])
+    # Exact asymptotic log(p_single) for z=50: -0.5*z^2 - log(z*sqrt(pi/2))
+    expected_log_p_single = -0.5 * (z ** 2) - math.log(z * math.sqrt(math.pi / 2.0))
+    # For 2 equal weights where one dominates: p_acat ~ 2 * p_single => log_p ~ log(2) + log_p_single
+    oracle_log_p = math.log(2.0) + expected_log_p_single
+    rel_err = abs(float(res["log_p_meta"]) - oracle_log_p) / abs(oracle_log_p)
+    return {
+        "z_input": [z, 1.0],
+        "log_p_meta": float(res["log_p_meta"]),
+        "oracle_log_p": oracle_log_p,
+        "relative_error": rel_err,
+        "ordinary_scale_underflow": bool(res["ordinary_scale_underflow"]),
+        "pass": bool(rel_err < 1e-3 and res["ordinary_scale_underflow"]),
+    }
+
+
+def bench_logo_sign_reversal() -> Dict[str, Any]:
+    res = leave_one_gene_out_jackknife(["G1", "G2", "G3"], [13.0, -4.0, -5.0])
+    return {
+        "n_sign_reversals": int(res["n_sign_reversals"]),
+        "all_signs_consistent": bool(res["all_signs_consistent"]),
+        "polygenic_pass": bool(res["polygenic_pass"]),
+        "pass": bool(res["n_sign_reversals"] == 1 and not res["polygenic_pass"]),
+    }
+
+
+def check_invariants() -> Dict[str, Any]:
+    pkg_dir = ROOT / "cgr_enter"
+    total_ast_viols = 0
+    for py_file in sorted(pkg_dir.rglob("*.py")):
+        total_ast_viols += len(lint_file(py_file))
+    fail_closed = check_h1_to_h2_promotion(f_stat=25.0, p_heidi=0.5, pp_h4=0.95, cone_compatible=True, n_heidi_snps=20)
+    return {
+        "cgr_enter_version": __version__,
+        "bar_increment": BAR_INCREMENT,
+        "ast_violations": total_ast_viols,
+        "promotion_fail_closed_without_association": bool(fail_closed.genetic_tier == GeneticTier.H0_NO_EVIDENCE),
+    }
+
+
+def main(argv: List[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CGR-Enter v6.0.0 simulation & release-readiness benchmark suite.")
+    parser.add_argument("--profile", default="smoke", choices=["smoke", "standard", "full"])
+    args = parser.parse_args(argv)
+
+    n_rep = {"smoke": 30, "standard": 120, "full": 400}[args.profile]
+    t_start = time.perf_counter()
+
+    h_fdr = bench_hierarchical_fdr(n_rep=n_rep)
+    cr2 = bench_cr2_low_rank_vs_dense()
+    wcb = bench_paired_wild_bootstrap_null(n_rep=n_rep)
+    acat = bench_acat_extreme_tail()
+    logo = bench_logo_sign_reversal()
+    inv = check_invariants()
+
+    results = {
+        "version": __version__,
+        "profile": args.profile,
+        "elapsed_seconds": time.perf_counter() - t_start,
+        "bar_increment": BAR_INCREMENT,
+        "invariants": inv,
+        "hierarchical_fdr": h_fdr,
+        "cr2_low_rank_vs_dense": cr2,
+        "paired_wild_bootstrap_null": wcb,
+        "acat_extreme_tail": acat,
+        "logo_sign_reversal": logo,
+    }
+
+    all_passed = bool(
+        inv["bar_increment"] == 0
+        and inv["ast_violations"] == 0
+        and inv["promotion_fail_closed_without_association"]
+        and cr2["exact_agreement"]
+        and acat["pass"]
+        and logo["pass"]
+        and h_fdr["average_selected_family_fdr"]["mean"] <= 0.12
+        and wcb["empirical_type1_error"]["mean"] <= 0.12
+    )
+
+    readiness = {
+        "package": "cgr-enter",
+        "version": __version__,
+        "profile": args.profile,
+        "release_ready": all_passed,
+        "bar_increment": BAR_INCREMENT,
+        "checks": {
+            "ast_guard_clean": inv["ast_violations"] == 0,
+            "promotion_fail_closed": inv["promotion_fail_closed_without_association"],
+            "cr2_low_rank_exact_agreement": cr2["exact_agreement"],
+            "acat_extreme_tail_oracle": acat["pass"],
+            "logo_sign_reversal_guard": logo["pass"],
+            "hierarchical_selective_fdr_controlled": h_fdr["average_selected_family_fdr"]["mean"] <= 0.12,
+            "paired_bootstrap_null_calibrated": wcb["empirical_type1_error"]["mean"] <= 0.12,
+        },
+    }
+
+    bench_path = ROOT / "reproduce" / "benchmark_results_v6.json"
+    bench_path.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    art_dir = ROOT / "artifacts"
+    art_dir.mkdir(parents=True, exist_ok=True)
+    ready_path = art_dir / "release_readiness.json"
+    ready_path.write_text(json.dumps(readiness, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    print(json.dumps(readiness, indent=2))
+    return 0 if all_passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

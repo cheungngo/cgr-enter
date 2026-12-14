@@ -1,14 +1,18 @@
 cff-version: 1.2.0
-message: "If you use cgr-enter in your research, please cite it using the metadata below (DOI pending Zenodo deposit)."
-title: "cgr-enter: Formally audited domain engine for CGR multi-omics and spatial genetics"
+title: "CGR-Enter: Auditable Statistical Integration for Multi-Omics, Spatial Transcriptomics, and Genetic Evidence"
+message: "If you use CGR-Enter in your research, please cite it using the metadata below."
 type: software
-version: "5.4.0"
-date-released: "2026-12-12"
+version: "6.0.0"
+date-released: "2026-12-14"
 license: MIT
+repository-code: "https://github.com/cheungngo/cgr-enter"
 authors:
-  - family-names: Cheung
-    given-names: Ngo
-identifiers:
-  - type: other
-    value: "PENDING_ZENODO_DEPOSIT"
-    description: "Zenodo archive DOI pending deposit"
+  - family-names: "Cheung"
+    given-names: "Ngo"
+keywords:
+  - multi-omics
+  - spatial-transcriptomics
+  - statistical-genetics
+  - cluster-robust-inference
+  - selective-inference
+  - reproducibility

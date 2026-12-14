@@ -1,0 +1,65 @@
+schema_version: "6.0"
+package: "cgr-enter"
+version: "6.0.0"
+bar_increment: 0
+
+claims:
+  - id: "CLM-001"
+    statement: "Evidence promotion gate fails closed when association_passed is omitted or False, or when is_experimental is True."
+    module: "cgr_enter.lifted"
+    verification: "tests/test_v600_governance_truth_table.py"
+    status: "VERIFIED"
+
+  - id: "CLM-002"
+    statement: "Low-rank exact CR2 matches dense reference CR2 to <1e-10 SE and <1e-8 Bell-McCaffrey df while using O(n_g p) memory."
+    module: "cgr_enter.spatial"
+    verification: "tests/test_v600_spatial_and_cr2.py"
+    status: "VERIFIED"
+
+  - id: "CLM-003"
+    statement: "Paired wild cluster bootstrap refuses zero-SE degeneracy via MissingReason.ZERO_STANDARD_ERROR without artificial SE floors."
+    module: "cgr_enter.spatial"
+    verification: "tests/test_v600_spatial_and_cr2.py"
+    status: "VERIFIED"
+
+  - id: "CLM-004"
+    statement: "ACAT preserves authoritative log_p_meta and underflow flags at extreme tails (z=50) without NaN or Inf."
+    module: "cgr_enter.meta"
+    verification: "tests/test_v600_meta_selection_geometry.py"
+    status: "VERIFIED"
+
+  - id: "CLM-005"
+    statement: "Confounder residualization never mixes unadjusted features into residualized_z and supports robust Huber regression."
+    module: "cgr_enter.meta"
+    verification: "tests/test_v600_meta_selection_geometry.py"
+    status: "VERIFIED"
+
+  - id: "CLM-006"
+    statement: "Leave-one-gene-out jackknife evaluates all n deletions in O(n) and detects single-feature sign reversals such as (13, -4, -5)."
+    module: "cgr_enter.meta"
+    verification: "tests/test_v600_meta_selection_geometry.py"
+    status: "VERIFIED"
+
+  - id: "CLM-007"
+    statement: "Hierarchical FDR evaluation separates family_selection_fdp, pooled_hypothesis_fdp, and average_selected_family_fdp."
+    module: "cgr_enter.hierarchical"
+    verification: "tests/test_v600_meta_selection_geometry.py"
+    status: "VERIFIED"
+
+  - id: "CLM-008"
+    statement: "Gavish-Donoho rank separates invalid matrices (RANK_UNIDENTIFIABLE) from valid rank-0 matrices, and LD difference validates [0, 1]."
+    module: "cgr_enter.geometry"
+    verification: "tests/test_v600_meta_selection_geometry.py"
+    status: "VERIFIED"
+
+  - id: "CLM-009"
+    statement: "Perturbation Pareto screening enforces strict boolean backfire flags and attaches explicit computational non-claim metadata."
+    module: "cgr_enter.perturbation"
+    verification: "tests/test_v600_meta_selection_geometry.py"
+    status: "VERIFIED"
+
+  - id: "CLM-010"
+    statement: "Enter-Q v6.0.0 AST guard detects zero-fill, broad enter_core fallback, artificial SE floors, and presumed association_passed=True defaults."
+    module: "cgr_enter.ast_guard"
+    verification: "tests/test_v600_config_provenance_cli.py"
+    status: "VERIFIED"

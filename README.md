@@ -1,33 +1,80 @@
-# `cgr-enter` v5.4.0
+# CGR-Enter (`cgr-enter` v6.0.0)
 
-Formally audited, fail-closed statistical and governance engine for multi-omics, spatial transcriptomics, causal genetics, and LINCS L1000 drug-repurposing pipelines, enforcing the standing evidentiary lock:
+**CGR-Enter** is a statistical inference, epistemic governance, and provenance framework for multi-omics, spatial transcriptomics, genetic colocalization, and computational perturbation screening.
 
-```text
-BAR_INCREMENT = 0  (Association ⇏ Colocalization ⇏ Clinical Efficacy)
-```
+## Standing Scientific Invariants
 
-## Highlights in v5.1.0
+1. **`BAR_INCREMENT = 0` (No Silent Claim Escalation):** Computational association, genetic colocalization, and transcriptional signature reversal never automatically promote to causal mechanism or clinical efficacy (`Association != Colocalization != Causal Mechanism != Clinical Efficacy`).
+2. **Lifted Missingness ($\perp_{\text{MISS}} \neq 0.0$):** Unobserved, underpowered, non-convergent, or unidentifiable quantities are represented as `LiftedValue.missing(MissingReason.<REASON>)`—never silently zero-filled.
+3. **Full Internal Precision:** All numerical kernels return full IEEE-754 precision; rounding and scientific formatting occur strictly in `cgr_enter.reporting`.
+4. **Fail-Closed Promotion & Narrow Delegation:** Evidence promotion gates require explicit association evidence (`association_passed=None` fails closed to `H0_NO_EVIDENCE`), and optional delegation to `enter-core>=0.6.0` catches `ImportError` only.
 
-- **Governance & Provenance (G1–G12):** Fail-closed strict audit (`check-drive` enforces lockfile presence, `full_verify=True`, rejects `NEW_UNPINNED` / `MISSING_REQUIRED` / `MISSING_PINNED` / `HASH_MISMATCH`), strict set-equality in `verify_ledger`, path-traversal (`..`) rejection, unlisted-file detection in Merkle directory hashes, `--force` lockfile overwrite protection with timestamped backup, atomic file writes (`os.replace`), fail-closed unknown `live_check` names, Parquet schema column checks, and manual `dataclasses.fields` recursion in strict JSON serialization.
-- **Spatial & L1000 (`spatial.py`, V1–V7):** $O(n \log n)$ ordered Shapely 2.1+ Voronoi tessellation (`ordered=True`), per-section percolation audit, required `section_ids` for Voronoi weighting, duplicate-coordinate check, symmetric CR2 cluster-robust SE with Bell–McCaffrey/Satterthwaite `df_bm`, restricted wild cluster bootstrap-$t$ (Webb 6-point for $G < 12$, Rademacher otherwise), weighted MAD scale, and CMap-style compound-null + without-replacement gene-null permutation calibration.
-- **Meta-Analysis & ACAT (`meta.py`, A1–A4):** Exact-identity `acat_from_logp` and `acat_from_z` (overflow/underflow-safe up to $|z| = 50$ with strict JSON export), Higham (2002) nearest correlation projection, block-bootstrap `estimate_sigma_op_bound`, `UNBOUNDED_SIGMA` flagging when `op_bound=None`, excess-over-$k/n$ + top-$m$ LOLO locus audit, and Besag–Clifford (1989) parallel-chain sparse network rewiring.
-- **Typed Domain Cones & Harmonisation (`cones.py`, H1–H7):** Allele-set check before palindrome logic (rejecting A/T vs A/G), EAF flipping in all swap branches, required `variant_id` for `VARIANT_LEVEL`, GLS generalized $Q$ with singular-matrix flagging, ACAT-only cross-layer cascade (never pooling betas across layers), `CNS_BASAL_GANGLIA` (`UBERON:0002420`) with explicit `COMPATIBLE_CONTAINMENT` table, and `sign_consistency_audit` with explicit `expected_sign`.
-- **Hierarchical Selection (`hierarchical.py`, B1–B3):** True `bonferroni_family_p` under `dependence="ARBITRARY"`, rejection of partial `block_screen_pvals`, capped Li–Ji `m_eff` with `indefinite_ld_flag`, and coloc prior recording.
-- **Lifted Evidence & AST Guard (`lifted.py`, `ast_guard.py`, `cutoffs.py`):** `GeneticTier.H0_NO_EVIDENCE`, explicit `association_passed`, cohort-specific `replicated_in` checks, `n_heidi_snps >= min_heidi_snps`, extended AST guard catching `.get(k, 0)`, `x or 0`, `np.nansum`, `pd.isna`, `~np.isfinite`, `fill_nan`, multi-line allow-comments, and `%%` notebook cell magics, plus $O(n \log n)$ Kendall $\tau_b$ and EPICv2 `raw_probes` (`936,990`) vs `unique_loci` (`930,000`).
-- **Cross-Package Reconciliation (`ENTER_CORE_COMPAT`):** Shared statistical primitives and conventions aligned with [`enter-twas`](https://github.com/cheungngo/enter-twas). Exploratory diagnostics (TAP/glassy LD jamming, CAT(0) curvature) remain quarantined in `cgr_enter.experimental` with `ExperimentalWarning`.
+## Capability & Validation Matrix
 
-## Quick Verification
+| Module | Core Capabilities | Primary Validation & Invariants |
+|---|---|---|
+| `lifted` | `LiftedValue`, `MissingReason` (30+ reasons), `EvidencePolicy`, `check_h1_to_h2_promotion`, `AssociationEvidence`, `ReplicationEvidence` | Exhaustive truth-table & monotonicity tests; fail-closed without association or unresolved subject |
+| `spatial` | Area-audited `clipped_voronoi_weights`, QR/SVD `huber_voronoi_regression`, **low-rank exact CR2** (`O(n_g p^2 + p^3)`), Bell-McCaffrey df, `wild_cluster_bootstrap_paired`, `paired_donor_bootstrap_fdr` | Exact agreement (`<1e-10`) between low-rank and dense CR2; zero-SE refusal; order-invariant SHA-256 seeds |
+| `meta` | Log-scale `acat_from_logp`/`acat_from_z` (`ProbabilityResult`), `CovarianceEstimate`, `steiger_dependent_r_test` (PSD validated), non-mixing `residualize_confounder_signature` (`ols`/`huber`), $O(n)$ `leave_one_gene_out_jackknife`, `community_preserving_rewiring_null` | Extreme-tail oracle (`z=50`); invalid joint correlation refusal; LOGO `(13, -4, -5)` sign-reversal guard |
+| `hierarchical` | `two_level_bb_select` (separated within/between-family dependence), `compute_hierarchical_fdr_metrics` (all 3 estimands), `effective_num_tests_liji`, `HypothesisFamilyAudit` | Monte Carlo verification of selective, family-selection, and pooled FDP |
+| `cones` | `DomainCone`, `EvidenceDomain`, `VariantKey`, `assess_operation_compatibility`, strict `harmonise_alleles`, `pool_typed_effects` (PM-HKSJ / GLS / cross-layer ACAT) | Operation-specific compatibility (`effect_pooling` vs `p_value_combination` vs `replication_check`) |
+| `geometry` | `cross_ancestry_jaccard_nulls`, `rank1_effect_factorization_test`, `gavish_donoho_effective_rank` (spectral/stable/entropy ranks), `normalized_fragmentation_entropy`, `relative_ld_difference` | Invalid matrix (`RANK_UNIDENTIFIABLE`) separated from valid rank-0; bounded `[0, 1]` $r^2$ checks |
+| `perturbation` | `classify_neural_signature_coverage`, `eligible_signature_pareto_frontier` (strict bools + `ParetoDisposition`), `score_dual_backfire_reversal`, `score_cgr_v2_live_stacks` | Strict boolean validation; explicit computational non-claim metadata on every row |
+| `config` & `provenance` | Versioned `AnalysisConfig` (`schema_version="6.0"`), `scientific_design_hash()`, `estimate_resource_plan()`, `write_transactional_bundle()`, `compare_bundles()` | Atomic SHA-256 bundle manifests & `ReplayLevel` verification |
+| `ast_guard` & `governance` | Enter-Q + CGR v6.0.0 static AST guard (`.py`/`.ipynb`), Merkle directory pinning, strict JSON ledger verification | Zero AST violations across package; catches broad backend fallback, artificial SE floors, presumed defaults |
+| `reporting` & `cli` | Display formatters (`format_probability`, `format_estimate`), static HTML evidence report generator, unified `cgr-enter` CLI | `doctor`, `validate`, `plan`, `report`, `compare`, `benchmark`, `lint-ast`, `pin`, `verify-ledger`, `check-drive` |
+
+## Installation
 
 ```bash
-PYTHONPATH=. python3 -m unittest discover -s tests -v
-PYTHONPATH=. python3 -m cgr_enter.cli lint-ast cgr_enter/
-PYTHONPATH=. python3 reproduce/run_simulations_and_benchmarks.py
+pip install .
+# Optional shared backend wiring:
+pip install ".[core]"
 ```
 
-## What's New in v5.4.0 (Promoted from Study 086S & 086S-O Notebooks)
+## Quickstart
 
-- **Dual-Backfire Perturbation Screen & CGR v2 5-Pillar Synthesis (`cgr_enter/perturbation.py`):** Added `score_dual_backfire_reversal`, strict `efficacy_gated_pareto_frontier` (requiring `efficacy > 0`, `net_score > 0`, and `not backfire_flag` so negative-efficacy controls never land on the Pareto frontier), `classify_neural_l1000_power` (`ADEQUATE_NEURAL` / `SPARSE_NEURAL` / `CANCER_LINE_ONLY`), and `CGR_V2_PILLAR_MAP` (`cgr-v2.grok.me`).
-- **Donor-Clustered Spatial Wild Bootstrap + BH-FDR (`cgr_enter/spatial.py`):** Added `wild_cluster_bootstrap_paired` and `donor_clustered_spatial_cr2_fdr` for Visium laminar and multiscale donor-section contrasts (`105AvB_v4` / `106AvE_v3` / `spatialLIBD`).
-- **Confounder Residualization, LOGO Polygenicity & Steiger Z (`cgr_enter/meta.py`):** Added `residualize_confounder_signature` (chronic antipsychotic OLS residualization with bootstrap 95% CIs), `leave_one_gene_out_jackknife`, and `steiger_dependent_r_test`.
-- **Multi-Axis Subspace Rank & AFR Decoupling (`cgr_enter/geometry.py`):** Added `gavish_donoho_effective_rank`, `normalized_fragmentation_entropy`, and `afr_ld_decoupling_index` ($1 - r^2_{\text{AFR}}/r^2_{\text{EUR}}$).
-- **Ecosystem Alignment:** Wired cleanly onto `enter-core>=0.5.0` with numerically equivalent standalone fallbacks and aligned with `enter-twas>=1.7.0` (`BAR_INCREMENT = 0`).
+```python
+from cgr_enter import (
+    EvidencePolicy,
+    GeneticTier,
+    check_h1_to_h2_promotion,
+    paired_donor_bootstrap_fdr,
+)
+
+# Fail-closed H1 -> H2 colocalization check (requires explicit association_passed)
+decision = check_h1_to_h2_promotion(
+    association_passed=True,
+    pp_h4=0.92,
+    p_heidi=0.31,
+    n_heidi_snps=18,
+    gene="HOMER1",
+)
+assert decision.genetic_tier == GeneticTier.H2_CRITERIA_MET
+
+# Order-invariant paired donor bootstrap with BH-FDR
+rows = paired_donor_bootstrap_fdr(
+    {"SYN_SCORE": [1.8, 2.1, 1.9, 2.4, 2.0, 2.2, 1.7, 2.3]},
+    n_boot=2000,
+    seed=42,
+)
+```
+
+## CLI Commands
+
+```bash
+cgr-enter doctor
+cgr-enter lint-ast cgr_enter/
+cgr-enter plan --n-spots 4000 --n-donors 12 --n-features 20
+cgr-enter validate path/to/analysis_config.yaml
+cgr-enter benchmark --profile smoke
+cgr-enter compare bundle_a/ bundle_b/
+```
+
+## Documentation & Governance
+
+- [Methods & Mathematical Specification](docs/mathematics/METHODS_SPEC.md)
+- [Known Limitations & Non-Claims](docs/KNOWN_LIMITATIONS.md)
+- [Release Criteria](docs/RELEASE_CRITERIA.md)
+- [Claim Registry](docs/claims/claims.yaml)
+- [Changelog](CHANGELOG.md)

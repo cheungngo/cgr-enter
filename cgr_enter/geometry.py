@@ -1,14 +1,26 @@
-"""M4 (v4.0.0): Calibrated gene-level two-null cross-ancestry Jaccard framework and SE-weighted rank-1 ALS test (§3.4)."""
+"""M4 (v6.0.0): Calibrated gene-level two-null cross-ancestry Jaccard framework,
+SE-weighted rank-1 ALS test, full-precision spectral rank & fragmentation entropy,
+and bounded relative LD difference.
+"""
 
 from __future__ import annotations
 
+from enum import Enum
 import math
-from typing import Sequence, Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from cgr_enter.lifted import BAR_INCREMENT, LiftedValue, MissingReason
 from cgr_enter.rubric import DocumentaryRubric, non_transfer_token
+
+
+class EntropyNormalization(str, Enum):
+    """Explicit denominator policy for spectral fragmentation entropy."""
+
+    FULL_DIMENSION = "full_dimension"
+    POSITIVE_SUPPORT = "positive_support"
+    UNNORMALIZED = "unnormalized"
 
 
 def _psd_sqrt_flagged(mat: np.ndarray, tol: float = 1e-8) -> Tuple[np.ndarray, bool, float]:
@@ -36,7 +48,6 @@ def _calibrate_signal_sd(
     excess = max(0.0, obs_chi2 - 1.0)
     if excess <= 0.0:
         return 0.0
-    # E[z_g^2] = 1 + N * sigma_beta^2 * mean_g ||W_norm_g R||^2
     WR = W_norm @ R
     mean_gain = float(np.mean(np.sum(WR ** 2, axis=1))) * (scale_n ** 2)
     return math.sqrt(excess / mean_gain) if mean_gain > 0.0 else 0.0
@@ -52,12 +63,7 @@ def cross_ancestry_jaccard_nulls(
     n_sim: int = 1000,
     seed: int = 0,
 ) -> Dict[str, Any]:
-    """Calibrated gene-level two-null cross-ancestry Jaccard test (fixes §3.4).
-
-    - Requires explicit `n_by_ancestry` (no silent N=100 fallback).
-    - Calibrates per-ancestry signal SD to match observed gene mean chi^2 when `signal_sd is None`.
-    - Flags LD eigenvalue clipping explicitly.
-    """
+    """Calibrated gene-level two-null cross-ancestry Jaccard test."""
     W = np.asarray(gene_weights, dtype=float)
     if W.ndim != 2:
         raise ValueError("gene_weights must have shape (n_genes, n_snps).")
@@ -111,14 +117,12 @@ def cross_ancestry_jaccard_nulls(
         eps1 = L1 @ rng.normal(size=n_snps)
         eps2 = L2 @ rng.normal(size=n_snps)
 
-        # Null A: independent causal effects (r_beta = 0)
         b1_ind = rng.normal(scale=sd1, size=n_snps)
         b2_ind = rng.normal(scale=sd2, size=n_snps)
         zg1_a = W1_norm @ (s1 * (R1 @ b1_ind) + eps1)
         zg2_a = W2_norm @ (s2 * (R2 @ b2_ind) + eps2)
         j_null_a[s] = float(_top_k_jaccard(zg1_a, zg2_a, k).value)
 
-        # Null B: fully shared causal effects (r_beta = 1)
         z_base = rng.normal(size=n_snps)
         zg1_b = W1_norm @ (s1 * (R1 @ (sd1 * z_base)) + eps1)
         zg2_b = W2_norm @ (s2 * (R2 @ (sd2 * z_base)) + eps2)
@@ -129,8 +133,8 @@ def cross_ancestry_jaccard_nulls(
 
     rubric = DocumentaryRubric(
         observed_metric=f"J={obs_j:.3f},p_share={p_sharing:.4f},p_div={p_divergence:.4f}",
-        basis_id="M4.NULL@v4",
-        refusal_id="M4.R1@v4",
+        basis_id="M4.NULL@v6",
+        refusal_id="M4.R1@v6",
         separation_token=non_transfer_token("M4", "CALIBRATED_TWO_NULL"),
     )
 
@@ -164,7 +168,6 @@ def _weighted_rank1_als(A: np.ndarray, W: np.ndarray, max_iter: int = 50) -> np.
     u_vec = u[:, 0] * math.sqrt(max(float(s[0]), 1e-12))
     v_vec = vt[0, :] * math.sqrt(max(float(s[0]), 1e-12))
     for _ in range(max_iter):
-        # Update u_i = sum_j W_ij A_ij v_j / sum_j W_ij v_j^2
         denom_u = W @ (v_vec ** 2)
         u_new = np.where(denom_u > 1e-15, (W * A) @ v_vec / np.maximum(denom_u, 1e-15), u_vec)
         denom_v = (u_new ** 2) @ W
@@ -182,7 +185,7 @@ def rank1_effect_factorization_test(
     n_boot: int = 500,
     seed: int = 0,
 ) -> Dict[str, Any]:
-    """SE-weighted rank-1 factorization test via weighted ALS + parametric bootstrap (fixes §3.4)."""
+    """SE-weighted rank-1 factorization test via weighted ALS + parametric bootstrap."""
     A = np.asarray(ancestry_trait_matrix, dtype=float)
     frob = float(np.linalg.norm(A, ord="fro"))
     if frob <= 0.0 or not math.isfinite(frob):
@@ -211,7 +214,6 @@ def rank1_effect_factorization_test(
 
     W = 1.0 / (SE ** 2)
     a_rank1 = _weighted_rank1_als(A, W)
-    # Weighted chi^2 residual statistic
     obs_chi2 = float(np.sum(W * ((A - a_rank1) ** 2)))
     tot_w_sq = float(np.sum(W * (A ** 2)))
     resid_ratio = math.sqrt(obs_chi2 / tot_w_sq) if tot_w_sq > 0.0 else float("nan")
@@ -234,45 +236,160 @@ def rank1_effect_factorization_test(
     }
 
 
-def normalized_fragmentation_entropy(weights: Sequence[float] | np.ndarray) -> LiftedValue:
-    """Normalized Shannon entropy H / log(K) of a non-negative variance spectrum (Study 086SvDp2 v3.0)."""
+def normalized_fragmentation_entropy(
+    weights: Sequence[float] | np.ndarray,
+    *,
+    normalization: EntropyNormalization | str = EntropyNormalization.FULL_DIMENSION,
+    zero_tol: float = 0.0,
+) -> LiftedValue:
+    """Shannon fragmentation entropy of a non-negative variance spectrum (v6.0.0).
+
+    - Rejects negative or non-finite weights cleanly via ``MissingReason.INVALID_WEIGHT_SPECTRUM``.
+    - Preserves zero-weight components under ``FULL_DIMENSION`` normalization (``H / log(K)``),
+      so a rank-1 spectrum ``[1.0, 0.0, 0.0]`` yields ``0.0`` rather than dropping zeros.
+    - Returns full IEEE-754 precision without internal rounding.
+    """
+    norm_mode = (
+        normalization
+        if isinstance(normalization, EntropyNormalization)
+        else EntropyNormalization(str(normalization))
+    )
     w = np.asarray(weights, dtype=float)
-    w = w[np.isfinite(w) & (w > 0.0)]
-    if w.size < 2:
-        return LiftedValue.missing(MissingReason.LOW_COVERAGE)
-    p = w / float(np.sum(w))
-    return LiftedValue.observed(round(float(-np.sum(p * np.log(p))) / math.log(float(w.size)), 6))
+    if w.ndim != 1 or w.size == 0:
+        return LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
+    if not np.all(np.isfinite(w)) or bool(np.any(w < 0.0)):
+        return LiftedValue.missing(MissingReason.INVALID_WEIGHT_SPECTRUM)
+
+    total = float(np.sum(w))
+    if total <= 0.0:
+        return LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
+
+    pos = w[w > float(zero_tol)]
+    if pos.size == 0:
+        return LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
+
+    p = pos / float(np.sum(pos))
+    entropy = float(-np.sum(p * np.log(p)))
+    # Clamp tiny floating-point negatives (e.g. -0.0)
+    if entropy < 0.0 and abs(entropy) < 1e-15:
+        entropy = 0.0
+
+    if norm_mode == EntropyNormalization.UNNORMALIZED:
+        return LiftedValue.observed(entropy)
+    if norm_mode == EntropyNormalization.FULL_DIMENSION:
+        if w.size < 2:
+            return LiftedValue.missing(MissingReason.LOW_COVERAGE)
+        return LiftedValue.observed(float(entropy / math.log(float(w.size))))
+    if norm_mode == EntropyNormalization.POSITIVE_SUPPORT:
+        if pos.size < 2:
+            return LiftedValue.missing(MissingReason.LOW_COVERAGE)
+        return LiftedValue.observed(float(entropy / math.log(float(pos.size))))
+    raise ValueError(f"Unsupported normalization mode: {norm_mode}")
 
 
 def gavish_donoho_effective_rank(matrix: np.ndarray) -> Dict[str, Any]:
-    """Gavish-Donoho (2014) optimal singular-value threshold effective rank (Study 086SvDp2 v3.0)."""
+    """Gavish-Donoho (2014) optimal singular-value threshold effective rank (v6.0.0).
+
+    Distinguishes invalid/unidentifiable matrices (``LiftedValue.missing(RANK_UNIDENTIFIABLE)``)
+    from valid all-zero or below-threshold matrices (``LiftedValue.observed(0.0)`` with
+    ``status='NO_COMPONENT_ABOVE_THRESHOLD'``). Also reports algebraic rank, numerical rank,
+    stable rank, and Roy-Vetterli entropy effective rank at full precision.
+    """
     X = np.asarray(matrix, dtype=float)
     if X.ndim != 2 or min(X.shape) < 2 or not np.all(np.isfinite(X)):
         return {
-            "effective_rank": 0,
-            "omega_beta": 0.0,
-            "top_variance_explained": 0.0,
+            "status": "INVALID_MATRIX",
+            "effective_rank": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "omega_beta": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "threshold": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "top_variance_explained": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "algebraic_rank": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "numerical_rank": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "stable_rank": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
+            "entropy_effective_rank": LiftedValue.missing(MissingReason.RANK_UNIDENTIFIABLE),
             "fragmentation_entropy": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
             "bar_increment": BAR_INCREMENT,
         }
+
     m, n = X.shape
     beta = float(min(m, n)) / float(max(m, n))
     omega = 0.56 * (beta ** 3) - 0.95 * (beta ** 2) + 1.82 * beta + 1.43
     svals = np.linalg.svd(X, compute_uv=False)
-    thr = omega * float(np.median(svals))
+    thr = float(omega * float(np.median(svals)))
     var = np.square(svals)
     tot = float(np.sum(var))
+
+    if tot <= 0.0:
+        return {
+            "status": "NO_COMPONENT_ABOVE_THRESHOLD",
+            "effective_rank": LiftedValue.observed(0.0),
+            "omega_beta": float(omega),
+            "threshold": thr,
+            "top_variance_explained": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
+            "algebraic_rank": 0,
+            "numerical_rank": 0,
+            "stable_rank": LiftedValue.observed(0.0),
+            "entropy_effective_rank": LiftedValue.observed(0.0),
+            "fragmentation_entropy": LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY),
+            "bar_increment": BAR_INCREMENT,
+        }
+
+    eff_rank = int(np.sum(svals > thr))
+    num_tol = float(max(m, n) * np.finfo(float).eps * float(svals[0]))
+    num_rank = int(np.sum(svals > num_tol))
+    alg_rank = int(np.linalg.matrix_rank(X))
+    stable_rank = float(tot / float(var[0]))
+    h_unnorm = normalized_fragmentation_entropy(var, normalization=EntropyNormalization.UNNORMALIZED)
+    ent_eff_rank = (
+        LiftedValue.observed(float(math.exp(float(h_unnorm.value))))
+        if not h_unnorm.is_missing and h_unnorm.value is not None
+        else LiftedValue.missing(MissingReason.DEGENERATE_GEOMETRY)
+    )
     return {
-        "effective_rank": int(np.sum(svals > thr)),
-        "omega_beta": round(omega, 5),
-        "top_variance_explained": round(float(var[0] / tot), 6) if tot > 1e-12 else 0.0,
-        "fragmentation_entropy": normalized_fragmentation_entropy(var),
+        "status": "OK" if eff_rank > 0 else "NO_COMPONENT_ABOVE_THRESHOLD",
+        "effective_rank": LiftedValue.observed(float(eff_rank)),
+        "omega_beta": float(omega),
+        "threshold": thr,
+        "top_variance_explained": LiftedValue.observed(float(var[0] / tot)),
+        "algebraic_rank": alg_rank,
+        "numerical_rank": num_rank,
+        "stable_rank": LiftedValue.observed(stable_rank),
+        "entropy_effective_rank": ent_eff_rank,
+        "fragmentation_entropy": normalized_fragmentation_entropy(
+            var, normalization=EntropyNormalization.FULL_DIMENSION
+        ),
         "bar_increment": BAR_INCREMENT,
     }
 
 
-def afr_ld_decoupling_index(r2_eur: float, r2_afr: float, *, min_eur_r2: float = 0.05) -> LiftedValue:
-    """Quantify EUR->AFR LD collapse (1 - r2_AFR / r2_EUR) for trans-ethnic fine-mapping (Study 086SvCp2 v5.0)."""
-    if not (math.isfinite(r2_eur) and math.isfinite(r2_afr)) or r2_eur < min_eur_r2:
-        return LiftedValue.missing(MissingReason.NOT_EVALUATED)
-    return LiftedValue.observed(round(float(1.0 - r2_afr / r2_eur), 4))
+def relative_ld_difference(
+    r2_reference: float,
+    r2_target: float,
+    *,
+    min_reference_r2: float = 0.05,
+) -> LiftedValue:
+    """Compute signed relative LD difference ``1 - r2_target / r2_reference`` (v6.0.0).
+
+    Validates that both ``r2_reference`` and ``r2_target`` lie in ``[0, 1]`` and are finite.
+    Preserves negative values when target LD exceeds reference LD. Full precision.
+    """
+    if not (math.isfinite(r2_reference) and math.isfinite(r2_target)):
+        return LiftedValue.missing(MissingReason.INVALID_CORRELATION_DOMAIN)
+    if not (0.0 <= r2_reference <= 1.0 and 0.0 <= r2_target <= 1.0):
+        return LiftedValue.missing(MissingReason.INVALID_CORRELATION_DOMAIN)
+    if r2_reference < min_reference_r2:
+        return LiftedValue.missing(MissingReason.LOW_COVERAGE)
+    return LiftedValue.observed(float(1.0 - r2_target / r2_reference))
+
+
+def afr_ld_decoupling_index(
+    r2_eur: float,
+    r2_afr: float,
+    *,
+    min_eur_r2: float = 0.05,
+) -> LiftedValue:
+    """Quantify EUR->AFR relative LD difference (``1 - r2_AFR / r2_EUR``).
+
+    Delegates to :func:`relative_ld_difference` with strict ``[0, 1]`` domain validation.
+    """
+    return relative_ld_difference(r2_eur, r2_afr, min_reference_r2=min_eur_r2)
