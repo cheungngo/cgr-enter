@@ -376,3 +376,29 @@ __all__ = [
     "format_effect_size",
     "render_evidence_report_html",
 ]
+
+from cgr_enter.empirical_perturbation import (
+    CanonicalInterventionRegistry,
+    CombinationEvidenceKind,
+    EmpiricalPermutationResult,
+    FrontierTier,
+    HazardStatus,
+    InterventionSpec,
+    PartitionedFrontiers,
+    PerturbationEvidence,
+    RebuiltLOPOResult,
+    SigComQueryValidation,
+    empirical_perturbation_permutation,
+    evaluate_lopo_rebuilt,
+    partition_pareto_frontiers,
+    validate_sigcom_query,
+)
+from cgr_enter.empirical_geometry import (
+    ConfounderAuditResult,
+    ConfounderOverlapState,
+    EmpiricalGeometryResult,
+    EmpiricalMatrixAudit,
+    RankVerdict,
+    audit_confounder_signature,
+    audit_empirical_geometry,
+)

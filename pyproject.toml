@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cgr-enter"
-version = "6.0.0"
-description = "Auditable statistical integration framework for multi-omics, spatial transcriptomics, genetic evidence, and perturbation-signature analysis (standalone + enter-core>=0.6.0 compatible)."
+version = "7.0.0"
+description = "Auditable statistical integration framework for multi-omics, spatial transcriptomics, genetic evidence, and perturbation-signature analysis (standalone + enter-core>=1.1.0 compatible)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-core = ["enter-core>=0.6.0"]
+core = ["enter-core>=1.1.0"]
 spatial = ["shapely>=2.1"]
 parquet = ["pyarrow>=14.0"]
 dev = ["shapely>=2.1", "pyarrow>=14.0", "pandas>=2.0"]

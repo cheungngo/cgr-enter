@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "CGR-Enter: Auditable Statistical Integration for Multi-Omics, Spatial Transcriptomics, and Genetic Evidence"
 message: "If you use CGR-Enter in your research, please cite it using the metadata below."
 type: software
-version: "6.0.0"
+version: "7.0.0"
 date-released: "2026-12-14"
 license: MIT
 repository-code: "https://github.com/cheungngo/cgr-enter"
