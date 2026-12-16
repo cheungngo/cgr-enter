@@ -1,10 +1,10 @@
-"""CGR-Enter v6.0.0: Statistical, Epistemic Governance & Provenance Framework for Multi-Omics Research.
+"""CGR-Enter v8.0.0 (ENTER-SIS 2.0): Statistical, Epistemic Governance & Provenance Framework for Multi-Omics Research.
 
 Standing Invariants:
 - BAR_INCREMENT = 0 (no silent escalation from computational association to clinical/causal claim)
 - Lifted missingness (bot_MISS != 0.0) across all modules
 - Single authoritative version in ``cgr_enter._version``
-- Narrow ImportError-only backend delegation to ``enter-core>=0.6.0``
+- Narrow ImportError-only backend delegation to ``enter-core>=1.1.0``
 """
 
 from cgr_enter._compat import (
@@ -38,6 +38,10 @@ from cgr_enter.colab_compat import (
     load_cache_config,
     run_config_audit,
 )
+from cgr_enter.companion_report import (
+    CompanionReportSections,
+    render_companion_report_html,
+)
 from cgr_enter.cones import (
     COMPATIBLE_CONTAINMENT,
     ONTOLOGY_PIN,
@@ -58,6 +62,16 @@ from cgr_enter.cones import (
     sign_consistency_audit,
 )
 from cgr_enter.config import AnalysisConfig, load_analysis_config, validate_config_dict
+from cgr_enter.contradictions import (
+    AxisStatus,
+    ContradictionEngine,
+    ContradictionRecord,
+    EightAxisAdjudication,
+    GateCheckState,
+    ModalObservation,
+    TensionCategory,
+    adjudicate_eight_axis,
+)
 from cgr_enter.cutoffs import (
     check_legend_mapping_parity,
     check_legend_mapping_parity as assert_legend_mapping_parity,
@@ -67,6 +81,46 @@ from cgr_enter.cutoffs import (
     finite_depth_rbo,
     normalized_kendall_distance,
     run_cutoff_sweep,
+)
+from cgr_enter.donor_inference import (
+    DonorClusterIntervalResult,
+    DonorContrastResult,
+    DonorInfluenceDiagnostics,
+    DonorManifestAudit,
+    DonorManifestRecord,
+    ExactSignFlipResult,
+    audit_donor_manifest,
+    donor_cluster_interval,
+    donor_influence_diagnostics,
+    donor_paired_contrast,
+    donor_weighted_contrast,
+    effective_cluster_count,
+    exact_donor_signflip_test,
+)
+from cgr_enter.empirical_geometry import (
+    ConfounderAuditResult,
+    ConfounderOverlapState,
+    EmpiricalGeometryResult,
+    EmpiricalMatrixAudit,
+    RankVerdict,
+    audit_confounder_signature,
+    audit_empirical_geometry,
+)
+from cgr_enter.empirical_perturbation import (
+    CanonicalInterventionRegistry,
+    CombinationEvidenceKind,
+    EmpiricalPermutationResult,
+    FrontierTier,
+    HazardStatus,
+    InterventionSpec,
+    PartitionedFrontiers,
+    PerturbationEvidence,
+    RebuiltLOPOResult,
+    SigComQueryValidation,
+    empirical_perturbation_permutation,
+    evaluate_lopo_rebuilt,
+    partition_pareto_frontiers,
+    validate_sigcom_query,
 )
 from cgr_enter.geometry import (
     EntropyNormalization,
@@ -127,6 +181,28 @@ from cgr_enter.lifted import (
     lifted_mean,
 )
 from cgr_enter.live_checks import run_live_checks
+from cgr_enter.longitudinal_coexpr import (
+    CoexpressionAudit,
+    DonorContingencyTable,
+    OrthogonalityClass,
+    PersistenceAssessment,
+    PersistenceEstimand,
+    TOSTEquivalenceResult,
+    audit_coexpression,
+    evaluate_persistence,
+    tost_equivalence_test,
+)
+from cgr_enter.measurement_audit import (
+    ExpressionFloorAudit,
+    MeasurementClaimStatus,
+    MeasurementConcordanceReport,
+    ProbeAnnotationAudit,
+    ReferenceVersionAudit,
+    audit_expression_floor,
+    audit_probe_annotations,
+    audit_reference_versions,
+    build_measurement_concordance_report,
+)
 from cgr_enter.meta import (
     CovarianceEstimate,
     DeletionStability,
@@ -172,6 +248,17 @@ from cgr_enter.reporting import (
     render_evidence_report_html,
 )
 from cgr_enter.rubric import RUBRIC_VERSION, DocumentaryRubric, non_transfer_token
+from cgr_enter.singlecell_audit import (
+    RAW_LIBRARY_SIZE_MISSING,
+    CompartmentAssignment,
+    DetectedScale,
+    ExpressionScaleAudit,
+    LibrarySizeStatus,
+    ReferenceValidationStatus,
+    assign_compartment_operational,
+    audit_expression_scale,
+    reconstruct_library_size,
+)
 from cgr_enter.spatial import (
     DELTA_L1000,
     BootstrapResult,
@@ -194,6 +281,22 @@ from cgr_enter.spatial import (
     pivot_visium_spatiallibd_donor_contrast,
     stable_seed,
     wild_cluster_bootstrap_paired,
+)
+from cgr_enter.spatial_v2 import (
+    ConditionLabel,
+    ConfounderSensitivitySurface,
+    ParsedCondition,
+    SensitivityCell,
+    SpatialClaimAssessment,
+    SpatialNullModel,
+    SpatialNullTestResult,
+    VisiumGraphResult,
+    assess_spatial_claims,
+    build_visium_hex_graph,
+    compute_confounder_sensitivity_surface,
+    parse_spatial_condition,
+    run_spatial_null_test,
+    sparse_bivariate_morans_i,
 )
 
 
@@ -375,30 +478,91 @@ __all__ = [
     "format_confidence_interval",
     "format_effect_size",
     "render_evidence_report_html",
+    # v7.0.0 exports
+    "CanonicalInterventionRegistry",
+    "CombinationEvidenceKind",
+    "EmpiricalPermutationResult",
+    "FrontierTier",
+    "HazardStatus",
+    "InterventionSpec",
+    "PartitionedFrontiers",
+    "PerturbationEvidence",
+    "RebuiltLOPOResult",
+    "SigComQueryValidation",
+    "empirical_perturbation_permutation",
+    "evaluate_lopo_rebuilt",
+    "partition_pareto_frontiers",
+    "validate_sigcom_query",
+    "ConfounderAuditResult",
+    "ConfounderOverlapState",
+    "EmpiricalGeometryResult",
+    "EmpiricalMatrixAudit",
+    "RankVerdict",
+    "audit_confounder_signature",
+    "audit_empirical_geometry",
+    # v8.0.0 (ENTER-SIS 2.0) exports
+    "RAW_LIBRARY_SIZE_MISSING",
+    "DetectedScale",
+    "LibrarySizeStatus",
+    "ReferenceValidationStatus",
+    "ExpressionScaleAudit",
+    "audit_expression_scale",
+    "reconstruct_library_size",
+    "CompartmentAssignment",
+    "assign_compartment_operational",
+    "DonorManifestRecord",
+    "DonorManifestAudit",
+    "audit_donor_manifest",
+    "effective_cluster_count",
+    "ExactSignFlipResult",
+    "exact_donor_signflip_test",
+    "DonorClusterIntervalResult",
+    "donor_cluster_interval",
+    "DonorInfluenceDiagnostics",
+    "donor_influence_diagnostics",
+    "DonorContrastResult",
+    "donor_paired_contrast",
+    "donor_weighted_contrast",
+    "PersistenceEstimand",
+    "TOSTEquivalenceResult",
+    "tost_equivalence_test",
+    "PersistenceAssessment",
+    "evaluate_persistence",
+    "OrthogonalityClass",
+    "DonorContingencyTable",
+    "CoexpressionAudit",
+    "audit_coexpression",
+    "ConditionLabel",
+    "SpatialNullModel",
+    "ParsedCondition",
+    "parse_spatial_condition",
+    "VisiumGraphResult",
+    "build_visium_hex_graph",
+    "sparse_bivariate_morans_i",
+    "SpatialNullTestResult",
+    "run_spatial_null_test",
+    "SensitivityCell",
+    "ConfounderSensitivitySurface",
+    "compute_confounder_sensitivity_surface",
+    "SpatialClaimAssessment",
+    "assess_spatial_claims",
+    "MeasurementClaimStatus",
+    "ProbeAnnotationAudit",
+    "audit_probe_annotations",
+    "ReferenceVersionAudit",
+    "audit_reference_versions",
+    "ExpressionFloorAudit",
+    "audit_expression_floor",
+    "MeasurementConcordanceReport",
+    "build_measurement_concordance_report",
+    "TensionCategory",
+    "GateCheckState",
+    "ModalObservation",
+    "ContradictionRecord",
+    "ContradictionEngine",
+    "AxisStatus",
+    "EightAxisAdjudication",
+    "adjudicate_eight_axis",
+    "CompanionReportSections",
+    "render_companion_report_html",
 ]
-
-from cgr_enter.empirical_perturbation import (
-    CanonicalInterventionRegistry,
-    CombinationEvidenceKind,
-    EmpiricalPermutationResult,
-    FrontierTier,
-    HazardStatus,
-    InterventionSpec,
-    PartitionedFrontiers,
-    PerturbationEvidence,
-    RebuiltLOPOResult,
-    SigComQueryValidation,
-    empirical_perturbation_permutation,
-    evaluate_lopo_rebuilt,
-    partition_pareto_frontiers,
-    validate_sigcom_query,
-)
-from cgr_enter.empirical_geometry import (
-    ConfounderAuditResult,
-    ConfounderOverlapState,
-    EmpiricalGeometryResult,
-    EmpiricalMatrixAudit,
-    RankVerdict,
-    audit_confounder_signature,
-    audit_empirical_geometry,
-)
