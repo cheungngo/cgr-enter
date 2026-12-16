@@ -25,7 +25,7 @@ from cgr_enter import (
 
 class TestCgrEnterV520(unittest.TestCase):
     def test_version_and_pillars(self) -> None:
-        self.assertEqual(cgr_enter.__version__, "8.0.0")
+        self.assertEqual(cgr_enter.__version__, "8.1.0")
         self.assertEqual(BAR_INCREMENT, 0)
         self.assertEqual(CGR_V2_PILLAR_MAP["Memantine_NMDAR_Mod"], "P1_Glutamate_NMDAR")
         self.assertEqual(classify_neural_l1000_power(4), "ADEQUATE_NEURAL")

@@ -21,7 +21,7 @@ from cgr_enter import (
 
 class TestV511Fixes(unittest.TestCase):
     def test_version_and_bar_increment(self) -> None:
-        self.assertEqual(__version__, "8.0.0")
+        self.assertEqual(__version__, "8.1.0")
         self.assertEqual(BAR_INCREMENT, 0)
 
     def test_check_h1_to_h2_promotion_n_heidi_snps_none_no_crash(self) -> None:

@@ -1,3 +1,7 @@
+## [8.1.0] - 2026-12-16
+- Implemented Plan I (CG-1..CG-5) and Plan II (CG-6..CG-15): declarative hypothesis compiler, mutation verifiers, typed staging status (`FETCH_FAILED(404)`), unpinned cache check, three-ledger architecture, donor $D_{\mathrm{eff}}$, smoothed log ratio, ENTER-103E-R2 benchmark, `compatibility.toml`, and CI.
+- Removed broken legacy `tests/test_engines_v2.py`.
+
 # Changelog
 
 All notable changes to `cgr-enter` are documented in this file.

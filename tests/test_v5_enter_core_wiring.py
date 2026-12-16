@@ -13,11 +13,11 @@ import cgr_enter
 
 class TestCgrEnterV510AuditFixes(unittest.TestCase):
     def test_version_sync_and_backend_contract(self) -> None:
-        self.assertEqual(cgr_enter.__version__, "8.0.0")
-        self.assertEqual(cgr_enter.RUBRIC_VERSION, "8.0.0")
+        self.assertEqual(cgr_enter.__version__, "8.1.0")
+        self.assertEqual(cgr_enter.RUBRIC_VERSION, "8.1.0")
         self.assertEqual(cgr_enter.BAR_INCREMENT, 0)
         pyproj = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyproj["project"]["version"], "8.0.0")
+        self.assertEqual(pyproj["project"]["version"], "8.1.0")
         self.assertEqual(pyproj["project"]["license"], "MIT")
         if cgr_enter.ENTER_CORE_WIRED:
             self.assertIsNotNone(cgr_enter.ENTER_CORE_VERSION)

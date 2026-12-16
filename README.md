@@ -1,4 +1,4 @@
-# CGR-Enter (`cgr-enter` v8.0.0 — ENTER-SIS 2.0)
+# CGR-Enter (`cgr-enter` v8.1.0 — ENTER-SIS 2.0)
 
 **CGR-Enter** is a statistical inference, epistemic governance, and provenance framework for multi-omics, single-cell and spatial transcriptomics, genetic colocalization, and computational perturbation screening.
 
@@ -9,7 +9,7 @@
 3. **Full Internal Precision:** All numerical kernels return full IEEE-754 precision; rounding and scientific formatting occur strictly in `cgr_enter.reporting`.
 4. **Fail-Closed 8-Axis Adjudication & Narrow Delegation:** Required validation gates in `{MISSING, NOT_RUN, UNDERPOWERED, INVALID, FAIL}` strictly block promotion, mechanism and clinical axes remain structurally decoupled, and optional delegation to `enter-core>=1.1.0` catches `ImportError` only.
 
-## Capability & Validation Matrix (v8.0.0 / ENTER-SIS 2.0)
+## Capability & Validation Matrix (v8.1.0 / ENTER-SIS 2.0)
 
 | Module | Core Capabilities | Primary Validation & Invariants |
 |---|---|---|
@@ -51,3 +51,8 @@ cgr-enter adjudicate results.json --companion-html companion.html
 - [Release Criteria](docs/RELEASE_CRITERIA.md)
 - [Claim Registry](docs/claims/claims.yaml)
 - [Changelog](CHANGELOG.md)
+
+## v8.1.0 (ENTER-SIS 2.0 Plan I & II Complete)
+- Added `cgr_enter.hypothesis_compiler` (CG-1..CG-4, CG-6..CG-15): declarative fail-closed hypothesis compiler, mutation verifiers, `ReplicationStagingStatus` (`FETCH_FAILED(404)`), hydrated cache-origin checks, three-ledger architecture, `ScientificObligation`, donor effective weight concentration ($D_{\mathrm{eff}}$), and `SMOOTHED_RATIO_OF_MEAN_LOG_EXPRESSION`.
+- Added `reproduce/enter_103e/benchmark_runner.py` (ENTER-103E-R2 three-mode integration benchmark & scientific diff classifier).
+- Removed obsolete `tests/test_engines_v2.py`, aligned `MIN_ENTER_CORE_VERSION = "2.1.0"`, added `compatibility.toml`, and added GitHub Actions CI.

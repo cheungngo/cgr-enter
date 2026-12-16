@@ -14,7 +14,7 @@ from cgr_enter.spatial import pivot_visium_spatiallibd_donor_contrast
 
 
 def test_version_540() -> None:
-    assert cgr_enter.__version__ == "8.0.0"
+    assert cgr_enter.__version__ == "8.1.0"
 
 
 def test_score_cgr_v2_live_stacks_composite_provenance() -> None:
