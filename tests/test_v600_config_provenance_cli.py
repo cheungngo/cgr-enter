@@ -30,7 +30,7 @@ class TestV600ConfigProvenanceCLI(unittest.TestCase):
         self.assertTrue(check_enter_core_version("0.6.1rc1", min_version="0.6.0", allow_prerelease=True))
         caps = get_backend_capabilities()
         self.assertEqual(caps.bar_increment, 0)
-        self.assertEqual(caps.evidence_schema_version, "7.0")
+        self.assertEqual(caps.evidence_schema_version, "8.0")
 
     def test_config_validation_and_design_hash(self) -> None:
         cfg1 = AnalysisConfig(study_id="study_test", seed=42, metadata={"operator": "alice"})

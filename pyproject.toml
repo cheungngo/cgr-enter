@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cgr-enter"
-version = "7.0.0"
-description = "Auditable statistical integration framework for multi-omics, spatial transcriptomics, genetic evidence, and perturbation-signature analysis (standalone + enter-core>=1.1.0 compatible)."
+version = "8.0.0"
+description = "Auditable statistical integration framework for multi-omics, spatial transcriptomics, genetic evidence, and ENTER-SIS 2.0 evidence governance (standalone + enter-core>=1.1.0 compatible)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

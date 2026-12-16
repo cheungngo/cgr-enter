@@ -1,28 +1,27 @@
-# CGR-Enter (`cgr-enter` v6.0.0)
+# CGR-Enter (`cgr-enter` v8.0.0 — ENTER-SIS 2.0)
 
-**CGR-Enter** is a statistical inference, epistemic governance, and provenance framework for multi-omics, spatial transcriptomics, genetic colocalization, and computational perturbation screening.
+**CGR-Enter** is a statistical inference, epistemic governance, and provenance framework for multi-omics, single-cell and spatial transcriptomics, genetic colocalization, and computational perturbation screening.
 
 ## Standing Scientific Invariants
 
-1. **`BAR_INCREMENT = 0` (No Silent Claim Escalation):** Computational association, genetic colocalization, and transcriptional signature reversal never automatically promote to causal mechanism or clinical efficacy (`Association != Colocalization != Causal Mechanism != Clinical Efficacy`).
+1. **`BAR_INCREMENT = 0` (No Silent Claim Escalation):** Computational association, genetic colocalization, spatial proximity, and transcriptional signature reversal never automatically promote to causal mechanism or clinical efficacy (`Association != Colocalization != Causal Mechanism != Clinical Efficacy`).
 2. **Lifted Missingness ($\perp_{\text{MISS}} \neq 0.0$):** Unobserved, underpowered, non-convergent, or unidentifiable quantities are represented as `LiftedValue.missing(MissingReason.<REASON>)`—never silently zero-filled.
 3. **Full Internal Precision:** All numerical kernels return full IEEE-754 precision; rounding and scientific formatting occur strictly in `cgr_enter.reporting`.
-4. **Fail-Closed Promotion & Narrow Delegation:** Evidence promotion gates require explicit association evidence (`association_passed=None` fails closed to `H0_NO_EVIDENCE`), and optional delegation to `enter-core>=0.6.0` catches `ImportError` only.
+4. **Fail-Closed 8-Axis Adjudication & Narrow Delegation:** Required validation gates in `{MISSING, NOT_RUN, UNDERPOWERED, INVALID, FAIL}` strictly block promotion, mechanism and clinical axes remain structurally decoupled, and optional delegation to `enter-core>=1.1.0` catches `ImportError` only.
 
-## Capability & Validation Matrix
+## Capability & Validation Matrix (v8.0.0 / ENTER-SIS 2.0)
 
 | Module | Core Capabilities | Primary Validation & Invariants |
 |---|---|---|
-| `lifted` | `LiftedValue`, `MissingReason` (30+ reasons), `EvidencePolicy`, `check_h1_to_h2_promotion`, `AssociationEvidence`, `ReplicationEvidence` | Exhaustive truth-table & monotonicity tests; fail-closed without association or unresolved subject |
-| `spatial` | Area-audited `clipped_voronoi_weights`, QR/SVD `huber_voronoi_regression`, **low-rank exact CR2** (`O(n_g p^2 + p^3)`), Bell-McCaffrey df, `wild_cluster_bootstrap_paired`, `paired_donor_bootstrap_fdr` | Exact agreement (`<1e-10`) between low-rank and dense CR2; zero-SE refusal; order-invariant SHA-256 seeds |
-| `meta` | Log-scale `acat_from_logp`/`acat_from_z` (`ProbabilityResult`), `CovarianceEstimate`, `steiger_dependent_r_test` (PSD validated), non-mixing `residualize_confounder_signature` (`ols`/`huber`), $O(n)$ `leave_one_gene_out_jackknife`, `community_preserving_rewiring_null` | Extreme-tail oracle (`z=50`); invalid joint correlation refusal; LOGO `(13, -4, -5)` sign-reversal guard |
-| `hierarchical` | `two_level_bb_select` (separated within/between-family dependence), `compute_hierarchical_fdr_metrics` (all 3 estimands), `effective_num_tests_liji`, `HypothesisFamilyAudit` | Monte Carlo verification of selective, family-selection, and pooled FDP |
-| `cones` | `DomainCone`, `EvidenceDomain`, `VariantKey`, `assess_operation_compatibility`, strict `harmonise_alleles`, `pool_typed_effects` (PM-HKSJ / GLS / cross-layer ACAT) | Operation-specific compatibility (`effect_pooling` vs `p_value_combination` vs `replication_check`) |
-| `geometry` | `cross_ancestry_jaccard_nulls`, `rank1_effect_factorization_test`, `gavish_donoho_effective_rank` (spectral/stable/entropy ranks), `normalized_fragmentation_entropy`, `relative_ld_difference` | Invalid matrix (`RANK_UNIDENTIFIABLE`) separated from valid rank-0; bounded `[0, 1]` $r^2$ checks |
-| `perturbation` | `classify_neural_signature_coverage`, `eligible_signature_pareto_frontier` (strict bools + `ParetoDisposition`), `score_dual_backfire_reversal`, `score_cgr_v2_live_stacks` | Strict boolean validation; explicit computational non-claim metadata on every row |
-| `config` & `provenance` | Versioned `AnalysisConfig` (`schema_version="6.0"`), `scientific_design_hash()`, `estimate_resource_plan()`, `write_transactional_bundle()`, `compare_bundles()` | Atomic SHA-256 bundle manifests & `ReplayLevel` verification |
-| `ast_guard` & `governance` | Enter-Q + CGR v6.0.0 static AST guard (`.py`/`.ipynb`), Merkle directory pinning, strict JSON ledger verification | Zero AST violations across package; catches broad backend fallback, artificial SE floors, presumed defaults |
-| `reporting` & `cli` | Display formatters (`format_probability`, `format_estimate`), static HTML evidence report generator, unified `cgr-enter` CLI | `doctor`, `validate`, `plan`, `report`, `compare`, `benchmark`, `lint-ast`, `pin`, `verify-ledger`, `check-drive` |
+| `singlecell_audit` | **CGR-01** `ExpressionScaleAudit`, `reconstruct_library_size`; **CGR-02** `CompartmentAssignment` (`MARKER_DEFINED_*_LIKE`) | Refuses `expm1(sum_log)` UMI reconstruction (`RAW_LIBRARY_SIZE = MISSING`); rejects missing required markers & outcome leakage |
+| `donor_inference` | **CGR-03** `DonorManifestAudit`, `donor_paired_contrast`, `donor_weighted_contrast`, `exact_donor_signflip_test`, `donor_cluster_interval`, `donor_influence_diagnostics`, `effective_cluster_count` | Blocks GSM/library fallback from inflating donor counts (E103-13); exact $2^D$ sign-flip floor $1/2^D$ separated from bootstrap CIs (E103-15) |
+| `longitudinal_coexpr` | **CGR-04** `PersistenceEstimand`, `tost_equivalence_test`, `evaluate_persistence`; **CGR-05** `CoexpressionAudit`, `audit_coexpression` | Nonsignificance never becomes stability (E103-18); donor-specific 2x2 contingency tables, expected vs observed joint detection & orthogonality |
+| `spatial_v2` | **CGR-06** sparse CSR `build_visium_hex_graph` ($O(Nk)$), `parse_spatial_condition`, `SpatialNullModel` hierarchy, `compute_confounder_sensitivity_surface`, `assess_spatial_claims` | Manifest-first condition parser (E103-17); RAW / DEPTH / DEPTH+IMMUNE $\times$ $k \in \{6,12,18,24\}$ surface (E103-16); separates within-condition support from disease specificity |
+| `measurement_audit` | **CGR-07** `ProbeAnnotationAudit`, `ReferenceVersionAudit`, `ExpressionFloorAudit`, `MeasurementConcordanceReport` | Separates observed probe ambiguity/floor clamping from unverified cross-hybridization or Cell Ranger read-discard claims (E103-12) |
+| `contradictions` | **CGR-08** `ContradictionEngine` (`TensionCategory`), Section 11 fail-closed `adjudicate_eight_axis` (`EightAxisAdjudication`) | Preserves cross-modal tensions without picking favorable results; fail-closed gates (E103-23) & decoupled clinical axis (E103-24) |
+| `companion_report` | **Section 15** `render_companion_report_html` (**ENTER Scientific Companion**) | Static HTML portal with Overview, Genetic Evidence, Measurement Validity, Donor-Aware Inference, Spatial Evidence, Contradictions, Provenance, and Open Problems |
+| `lifted`, `spatial`, `meta`, `hierarchical`, `cones`, `geometry`, `perturbation`, `empirical_perturbation`, `empirical_geometry` | Core v6/v7 lifted missingness, low-rank exact CR2, ACAT, hierarchical FDR, domain cones, empirical perturbation frontiers, and geometry audits | Full backward compatibility with all v6/v7 exports and invariants |
+| `ast_guard`, `governance`, `provenance`, `cli` | Enter-Q + ENTER-SIS 2.0 static AST guard, Merkle pinning, strict JSON ledgers, unified `cgr-enter` CLI | `audit-design`, `audit-measurement`, `audit-donors`, `audit-spatial`, `contradictions`, `adjudicate`, `doctor`, `lint-ast`, `validate`, `plan`, `report`, `compare`, `benchmark` |
 
 ## Installation
 
@@ -32,43 +31,17 @@ pip install .
 pip install ".[core]"
 ```
 
-## Quickstart
-
-```python
-from cgr_enter import (
-    EvidencePolicy,
-    GeneticTier,
-    check_h1_to_h2_promotion,
-    paired_donor_bootstrap_fdr,
-)
-
-# Fail-closed H1 -> H2 colocalization check (requires explicit association_passed)
-decision = check_h1_to_h2_promotion(
-    association_passed=True,
-    pp_h4=0.92,
-    p_heidi=0.31,
-    n_heidi_snps=18,
-    gene="HOMER1",
-)
-assert decision.genetic_tier == GeneticTier.H2_CRITERIA_MET
-
-# Order-invariant paired donor bootstrap with BH-FDR
-rows = paired_donor_bootstrap_fdr(
-    {"SYN_SCORE": [1.8, 2.1, 1.9, 2.4, 2.0, 2.2, 1.7, 2.3]},
-    n_boot=2000,
-    seed=42,
-)
-```
-
-## CLI Commands
+## CLI Commands (v8.0.0)
 
 ```bash
 cgr-enter doctor
 cgr-enter lint-ast cgr_enter/
-cgr-enter plan --n-spots 4000 --n-donors 12 --n-features 20
-cgr-enter validate path/to/analysis_config.yaml
-cgr-enter benchmark --profile smoke
-cgr-enter compare bundle_a/ bundle_b/
+cgr-enter audit-design study.yaml
+cgr-enter audit-measurement measurement_spec.json
+cgr-enter audit-donors donor_spec.json
+cgr-enter audit-spatial spatial_spec.json
+cgr-enter contradictions results.json
+cgr-enter adjudicate results.json --companion-html companion.html
 ```
 
 ## Documentation & Governance

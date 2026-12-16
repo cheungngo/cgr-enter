@@ -28,7 +28,7 @@ from cgr_enter.lifted import LiftedValue, MissingReason
 
 class TestCgrEnterV700(unittest.TestCase):
     def test_version_is_700(self) -> None:
-        self.assertEqual(cgr_enter.__version__, "7.0.0")
+        self.assertEqual(cgr_enter.__version__, "8.0.0")
 
     def test_benchmark_cannot_win_empirical_frontier_and_missing_hazard_is_unknown(self) -> None:
         # E097-15 & E097-17
